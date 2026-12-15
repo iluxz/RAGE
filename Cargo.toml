@@ -1,0 +1,26 @@
+[package]
+name = "rage"
+version = "0.2.0"
+edition = "2021"
+description = "RAGE — Reliable Alternative to Garbage Engines. a filesystem born from rage, engineered to never betray you."
+license = "GPL-3.0"
+
+[[bin]]
+name = "rage"
+path = "src/main.rs"
+
+[dependencies]
+winfsp = { version = "0.13.3", features = ["delayload"] }
+windows = { version = "0.61.1", features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+] }
+widestring = "1"
+
+[build-dependencies]
+winfsp = { version = "0.13.3", features = ["delayload"] }
+
+[profile.release]
+opt-level = 3
+lto = true
