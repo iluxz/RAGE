@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="rageico.png" alt="RAGE" width="100%">
+  <img src="rageicobetter.png" alt="RAGE" width="400">
 </p>
 
 # RAGE
