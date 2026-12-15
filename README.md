@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="rageico.png" alt="RAGE" width="100%">
+</p>
+
 # RAGE
 
 **R**esilient **A**rchive for **G**uaranteed **E**xistence
