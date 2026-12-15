@@ -1,4 +1,4 @@
-//! RAGE — Reliable Alternative to Garbage Engines
+//! RAGE — Resilient Archive for Guaranteed Existence
 //!
 //! phase 1: content-addressed version store + CLI.
 //! every snapshot keeps full history. nothing is ever overwritten.
@@ -60,7 +60,7 @@ fn main() {
 fn print_help() {
     println!(
         "\
-RAGE v{} — Reliable Alternative to Garbage Engines
+RAGE v{} — Resilient Archive for Guaranteed Existence
 nothing is ever lost.
 
 USAGE

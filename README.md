@@ -1,21 +1,21 @@
-# RAGE
-
-**R**esilient **A**rchive for **G**uaranteed **E**xistence
+**RAGE** — **R**esilient **A**rchive for **G**uaranteed **E**xistence
 
 a filesystem born from rage, engineered to never betray you.
 
 ## why
 
-windows rolled back my entire C: drive because `hiberfil.sys` failed to load.
-half of the good things i did yesterday were gone
+windows rolled back an entire C: drive because `hiberfil.sys` failed to load.
+5MB of work, gone. no warning, no recovery, no mercy.
 
 RAGE is the opposite: **every write keeps history, nothing is ever lost.**
 
 ## manifest
+
+- no hiberfil.sys. we don't hibernate, we **remember**
 - every save = automatic version snapshot
 - `rage restore <file>` restores ONE file, not your entire OS
 - corrupt file? previous version is 1 command away
-- the filesystem literally cannot do what windows did to you
+- the FS literally cannot do what windows did to you
 
 ## phases
 
@@ -45,4 +45,9 @@ rage verify                # prove every snapshot hash is intact
 
 GPL-3.0 (born to be free, like LiberNT)
 
-(P.S. RAGE is not meant to copy or inspire from Rockstar's RAGE engine. The acronym and what it actually is, is fully different. Only the name is the same.)
+## origin story
+
+built after windows destroyed 5MB of Haydee map work on 2026-12-13 via a
+hibernation file bug that has existed since XP and was never fixed.
+
+the name says it all: **guaranteed existence** — nothing stored in RAGE can be deleted by a crashed OS, a bad update, or a hibernation file having a tantrum.
