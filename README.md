@@ -44,5 +44,9 @@ rage verify                # prove every snapshot hash is intact
 ## license
 
 GPL-3.0 (born to be free, like LiberNT)
+## things worth knowing
 
-(P.S. RAGE is not meant to copy or inspire from Rockstar's RAGE engine. The acronym and what it actually is, is fully different. Only the name is the same.)
+RAGE is not meant to copy or inspire from Rockstar's RAGE engine. The acronym and what it actually is, is fully different. Only the name is the same.
+RAGE is partitally coded by ai.
+RAGE will and always will be open source.
+Forking is allowed.
