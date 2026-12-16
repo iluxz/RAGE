@@ -1,15 +1,16 @@
 [package]
 name = "rage"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
-description = "RAGE — Reliable Alternative to Garbage Engines. a filesystem born from rage, engineered to never betray you."
+description = "RAGE - Resilient Archive for Guaranteed Existence. a journaled filesystem with its own on-disk format."
 license = "GPL-3.0"
 
 [[bin]]
 name = "rage"
 path = "src/main.rs"
 
-[dependencies]
+# ── windows: WinFsp drive mounting ──
+[target.'cfg(windows)'.dependencies]
 winfsp = { version = "0.13.3", features = ["delayload"] }
 windows = { version = "0.61.1", features = [
     "Win32_Foundation",
@@ -18,6 +19,19 @@ windows = { version = "0.61.1", features = [
 ] }
 widestring = "1"
 
+# ── linux: FUSE mounting (phase 5, behind `--features fuse`) ──
+[target.'cfg(unix)'.dependencies]
+fuser = { version = "0.15", optional = true }
+libc = "0.2"
+
+[features]
+default = []
+# pure-rust mount impl on linux (no libfuse/pkg-config needed);
+# must be built ON linux — fuser's build.rs rejects other hosts without libfuse
+fuse = ["dep:fuser"]
+
+# build.rs runs on the HOST but must know the TARGET triple,
+# so winfsp is needed unconditionally there
 [build-dependencies]
 winfsp = { version = "0.13.3", features = ["delayload"] }
 

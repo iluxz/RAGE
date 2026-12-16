@@ -10,7 +10,11 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 mod diskfs;
+#[cfg(windows)]
 mod fs;
+#[cfg(all(unix, feature = "fuse"))]
+mod fuse;
+#[cfg(windows)]
 mod imgfs;
 mod store;
 mod watch;
@@ -25,9 +29,20 @@ fn main() {
 
     let result = match cmd {
         "init" => cmd_init(),
+        #[cfg(windows)]
         "mount" => cmd_mount(args.get(1), args.get(2)),
+        #[cfg(windows)]
         "mountimg" => cmd_mountimg(args.get(1), args.get(2)),
+        #[cfg(windows)]
         "umount" | "unmount" => cmd_umount(args.get(1)),
+        #[cfg(unix)]
+        "mount" | "mountimg" | "umount" | "unmount" => {
+            Err("drive mounting is windows-only for now — phase 5 (FUSE) in progress".into())
+        }
+        #[cfg(all(unix, feature = "fuse"))]
+        "mountfuse" => cmd_mountfuse(args.get(1), args.get(2)),
+        #[cfg(all(unix, not(feature = "fuse")))]
+        "mountfuse" => Err("rebuild with --features fuse to enable FUSE mounting".into()),
         "format" => cmd_format(args.get(1), args.get(2)),
         "info" => cmd_info(args.get(1).cloned().as_deref()),
         "selftest" => cmd_selftest(args.get(1).cloned().as_deref()),
@@ -74,7 +89,8 @@ USAGE
   rage ls <img> [path]    list a directory inside an image (no mount)
   rage inspect <img> <f>  read a file straight out of an image (no mount)
   rage mount [dir] [drive] mount a folder as a drive (auto-snapshots on write)
-  rage mountimg <img> [d]  mount a RAGEFS image as a drive (raw sectors, journaled)
+  rage mountimg <img> [d]  mount a RAGEFS image as a drive (windows, WinFsp)
+  rage mountfuse <img> <mp> mount a RAGEFS image via FUSE (linux, --features fuse)
   rage umount [drive]      unmount the drive (default R:)
   rage watch               auto-snapshot on change (ctrl-c to stop)
   rage status              what's changed since last snapshot
@@ -115,6 +131,7 @@ fn cmd_init() -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(windows)]
 fn cmd_mount(dir: Option<&String>, drive: Option<&String>) -> Result<(), String> {
     let target = match dir {
         Some(d) => {
@@ -137,6 +154,7 @@ fn cmd_mount(dir: Option<&String>, drive: Option<&String>) -> Result<(), String>
     fs::mount_and_run(target, store, drive)
 }
 
+#[cfg(windows)]
 fn cmd_umount(drive: Option<&String>) -> Result<(), String> {
     let d = drive.cloned().unwrap_or_else(|| "R:".to_string());
     let d = d.trim_end_matches('\\').to_string();
@@ -535,6 +553,7 @@ fn cmd_pathtest(img: Option<&str>) -> Result<(), String> {
     }
 }
 
+#[cfg(windows)]
 fn cmd_mountimg(img: Option<&String>, drive: Option<&String>) -> Result<(), String> {
     let img = img.ok_or("usage: rage mountimg <image.rage> [drive]")?;
     let path = PathBuf::from(img);
@@ -543,6 +562,21 @@ fn cmd_mountimg(img: Option<&String>, drive: Option<&String>) -> Result<(), Stri
     }
     let drive = drive.cloned();
     imgfs::mount_image_and_run(path, drive)
+}
+
+#[cfg(all(unix, feature = "fuse"))]
+fn cmd_mountfuse(img: Option<&String>, mountpoint: Option<&String>) -> Result<(), String> {
+    let img = img.ok_or("usage: rage mountfuse <image.rage> <mountpoint>")?;
+    let mp = mountpoint.ok_or("usage: rage mountfuse <image.rage> <mountpoint>")?;
+    let image = PathBuf::from(img);
+    if !image.is_file() {
+        return Err(format!("{} not found — run `rage format` first", image.display()));
+    }
+    let mountpoint = PathBuf::from(mp);
+    if !mountpoint.is_dir() {
+        return Err(format!("{} is not a directory", mountpoint.display()));
+    }
+    fuse::mount_and_run(image, mountpoint)
 }
 
 /// fsck: full consistency check of an image (no mount needed)

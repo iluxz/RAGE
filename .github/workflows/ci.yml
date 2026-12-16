@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  push:
+    branches: [Anger]
+  pull_request:
+    branches: [Anger]
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install WinFsp
+        shell: pwsh
+        run: |
+          $msi = "$env:RUNNER_TEMP\winfsp.msi"
+          Invoke-WebRequest -Uri "https://github.com/winfsp/winfsp/releases/download/v2.2/winfsp-2.2.26323.msi" -OutFile $msi
+          Start-Process msiexec -ArgumentList "/i", $msi, "/qn", "/norestart" -Wait
+      - name: Build
+        run: cargo build --release
+      - name: Tests (41)
+        run: |
+          cargo run --release -- format test.rage 16
+          cargo run --release -- selftest test.rage
+          cargo run --release -- crashtest test.rage
+          cargo run --release -- pathtest test.rage
+          cargo run --release -- check test.rage
+
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Check (portable core)
+        run: cargo check --target x86_64-unknown-linux-gnu
+      - name: Check FUSE feature (phase 5)
+        run: cargo check --features fuse
+      - name: Tests on linux
+        run: |
+          cargo run --release -- format test.rage 16
+          cargo run --release -- selftest test.rage
+          cargo run --release -- crashtest test.rage
+          cargo run --release -- pathtest test.rage
+          cargo run --release -- check test.rage
