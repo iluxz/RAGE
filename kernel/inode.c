@@ -149,6 +149,7 @@ int rage_bmap_alloc(struct rage_txn *tx, struct rage_sb_info *sbi,
 		    struct rage_inode *di, __u32 lb, __u32 *phys_out)
 {
 	__u32 phys = rage_bmap_ro(sbi->sb, di, lb);
+	__u64 p;
 	int ret;
 
 	if (phys != 0) {
@@ -158,9 +159,10 @@ int rage_bmap_alloc(struct rage_txn *tx, struct rage_sb_info *sbi,
 	if (lb >= RAGE_N_DIRECT + RAGE_BLOCK_SIZE / 4)
 		return -EFBIG;
 
-	ret = rage_alloc_block(tx, sbi, &phys);
+	ret = rage_alloc_block(tx, sbi, &p);
 	if (ret)
 		return ret;
+	phys = (__u32)p;
 	if (lb < RAGE_N_DIRECT) {
 		di->direct[lb] = cpu_to_le32(phys);
 	} else {
@@ -349,7 +351,7 @@ struct inode *rage_iget(struct super_block *sb, __u32 ino)
 	inode = iget_locked(sb, ino);
 	if (!inode)
 		return ERR_PTR(-ENOMEM);
-	if (inode->i_state & I_NEW) {
+	if (inode_state_read_once(inode) & I_NEW) {
 		struct rage_inode *di = &RAGE_I(inode)->di;
 
 		mutex_lock(&sbi->lock);
