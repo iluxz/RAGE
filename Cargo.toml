@@ -21,7 +21,8 @@ widestring = "1"
 
 # ── linux: FUSE mounting (phase 5, behind `--features fuse`) ──
 [target.'cfg(unix)'.dependencies]
-fuser = { version = "0.15", optional = true }
+# default-features = false → fuser's pure-rust mount impl, no libfuse/pkg-config
+fuser = { version = "0.15", optional = true, default-features = false }
 libc = "0.2"
 
 [features]
