@@ -178,6 +178,11 @@
     <h2>where it wins, where it doesn't.</h2>
     <p class="section-lede">RAGE is not faster than NTFS. it is not more compatible. it survives things NTFS is not designed to survive, and it remembers everything.</p>
 
+    <p class="bench-figure">
+      <strong>0</strong>
+      <span>bytes ever lost by RAGE — NTFS deleted 5MB of work during a "restore" on 2026-12-13, and the bug has been shipping since XP</span>
+    </p>
+
     <div class="table-wrap">
       <table>
         <thead>
@@ -316,14 +321,44 @@ checked: 4 files, 2 dirs, 31 blocks in use, 0 orphan block(s)
 <!-- ═══════════ FOOTER ═══════════ -->
 <footer class="footer">
   <div class="footer-inner">
-    <div class="footer-brand">
-      <img src="rageicobetter.png" alt="" class="brand-mark">
-      <span>RAGE</span>
+    <div class="footer-grid">
+      <div class="footer-about">
+        <div class="footer-brand">
+          <img src="rageicobetter.png" alt="" class="brand-mark">
+          <span>RAGE</span>
+        </div>
+        <p>Resilient Archive for Guaranteed Existence. a journaled filesystem with its own on-disk format, mountable as a drive. born after windows deleted 5MB of work via hiberfil.sys.</p>
+        <p class="footer-credit">site inspired by <a href="https://libernt.com" target="_blank" rel="noopener">libernt.com</a> — their particle hero is genuinely gorgeous</p>
+      </div>
+      <div class="footer-col">
+        <h3>Project</h3>
+        <a href="#why">Origin</a>
+        <a href="#how">Architecture</a>
+        <a href="#features">Features</a>
+        <a href="#compare">Compare</a>
+      </div>
+      <div class="footer-col">
+        <h3>Source</h3>
+        <a href="https://github.com/iluxz/RAGE" target="_blank" rel="noopener">GitHub</a>
+        <a href="https://github.com/iluxz/RAGE/issues" target="_blank" rel="noopener">Issues</a>
+        <a href="https://github.com/iluxz/RAGE/tree/Anger" target="_blank" rel="noopener">Branch: Anger</a>
+        <span class="item">GPL-3.0</span>
+      </div>
+      <div class="footer-col">
+        <h3>Commands</h3>
+        <span class="item">rage format</span>
+        <span class="item">rage mountimg</span>
+        <span class="item">rage check</span>
+        <span class="item">rage restore</span>
+      </div>
     </div>
-    <p class="footer-tag">Resilient Archive for Guaranteed Existence</p>
-    <p class="footer-meta">GPL-3.0 · built after windows ate 5MB of work · not affiliated with Rockstar Games</p>
-    <p class="footer-credit">site inspired by <a href="https://libernt.com" target="_blank" rel="noopener">libernt.com</a> — their particle hero is genuinely gorgeous</p>
-    <!-- design inspiration: libernt.com (particle hero, dark restraint, mono labels) -->
+    <div class="footer-bottom">
+      <span>RAGE is not affiliated with, endorsed by, or connected to Rockstar Games or the Rockstar Advanced Game Engine. the acronym and what it actually is are fully different. only the name is the same.</span>
+      <nav class="footer-legal">
+        <a href="https://github.com/iluxz/RAGE/blob/Anger/README.md">Legal</a>
+        <a href="#">Back to top</a>
+      </nav>
+    </div>
   </div>
 </footer>
 
