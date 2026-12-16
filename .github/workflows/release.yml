@@ -1,0 +1,60 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      # winfsp-sys links against the WinFsp import library at build time.
+      # delay-load means the DLL is only needed at runtime, but the .lib must exist.
+      - name: Install WinFsp
+        shell: pwsh
+        run: |
+          $msi = "$env:RUNNER_TEMP\winfsp.msi"
+          Invoke-WebRequest -Uri "https://github.com/winfsp/winfsp/releases/download/v2.2/winfsp-2.2.26323.msi" -OutFile $msi
+          $hash = (Get-FileHash $msi -Algorithm SHA256).Hash.ToLower()
+          if ($hash -ne "36ce01f9eedbbe6842b7fb4bedc79d7d4f71983e8aceb6877b46a07b331c7e19") {
+            throw "WinFsp MSI checksum mismatch: $hash"
+          }
+          Start-Process msiexec -ArgumentList "/i", $msi, "/qn", "/norestart" -Wait
+          Write-Host "WinFsp installed (sha256 verified)"
+
+      - name: Build
+        run: cargo build --release
+
+      - name: Smoke test
+        run: .\target\release\rage.exe help
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $ver = "${{ github.ref_name }}"
+          $stage = "rage-$ver-windows-x86_64"
+          New-Item -ItemType Directory -Path $stage | Out-Null
+          Copy-Item target\release\rage.exe $stage\
+          Copy-Item README.md $stage\
+          Copy-Item rageicobetter.png $stage\
+          # stable asset name so /releases/latest/download/... never breaks
+          Compress-Archive -Path $stage -DestinationPath "rage-windows-x86_64.zip"
+          Compress-Archive -Path $stage -DestinationPath "rage-$ver-windows-x86_64.zip" -Force
+
+      - name: Create release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          gh release create "${{ github.ref_name }}" `
+            "rage-windows-x86_64.zip" `
+            "rage-${{ github.ref_name }}-windows-x86_64.zip" `
+            --title "RAGE ${{ github.ref_name }}" `
+            --generate-notes

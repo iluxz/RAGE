@@ -45,7 +45,8 @@
       every write keeps history. <strong>nothing is ever lost.</strong>
     </p>
     <div class="cta-row">
-      <a class="btn btn-primary" href="https://github.com/iluxz/RAGE" target="_blank" rel="noopener">get the source</a>
+      <a class="btn btn-primary" id="dl-btn" href="https://github.com/iluxz/RAGE/releases/latest/download/rage-windows-x86_64.zip">↓ download for windows</a>
+      <a class="btn btn-ghost" href="https://github.com/iluxz/RAGE" target="_blank" rel="noopener">get the source</a>
       <button class="btn btn-ghost" id="copy-cmd" data-cmd="cargo install --git https://github.com/iluxz/RAGE">
         <span class="cmd-text">cargo install --git .../RAGE</span>
         <span class="copied">copied ✓</span>
@@ -273,6 +274,12 @@
     <p class="section-lede">RAGE is a Rust binary. three steps: clone, build, run. WinFsp is only needed if you want drive-letter mounting.</p>
 
     <div class="install-grid">
+      <div class="install-step install-step-dl">
+        <span class="install-num">0</span>
+        <h3>download (easiest)</h3>
+        <a class="btn btn-primary btn-block" href="https://github.com/iluxz/RAGE/releases/latest/download/rage-windows-x86_64.zip">↓ rage-windows-x86_64.zip</a>
+        <p class="install-note">prebuilt binary, straight from GitHub Releases — no Rust needed. unzip and run <code>rage.exe</code>. versioned archives live on the <a href="https://github.com/iluxz/RAGE/releases" target="_blank" rel="noopener">releases page</a>.</p>
+      </div>
       <div class="install-step">
         <span class="install-num">1</span>
         <h3>clone</h3>
