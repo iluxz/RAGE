@@ -23,6 +23,10 @@
 #include <linux/blkdev.h>	/* sync_blockdev */
 #include <linux/statfs.h>	/* struct kstatfs (own header since 6.8) */
 #include <linux/pagemap.h>	/* invalidate_inode_pages2_range */
+#include <linux/module.h>	/* THIS_MODULE */
+#include <linux/uidgid.h>	/* make_kuid / make_kgid */
+#include <linux/user_namespace.h> /* init_user_ns */
+#include <linux/timekeeping.h>	/* ktime_get_real_seconds */
 
 #define RAGE_MAGIC		"RAGEFS1"	/* 8 bytes incl. NUL */
 #define RAGE_JMAGIC		"RAGEJRN1"	/* exactly 8 bytes */

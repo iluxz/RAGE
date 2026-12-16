@@ -5,6 +5,7 @@
  */
 #include <linux/module.h>
 #include <linux/fs.h>
+#include <linux/fs_context.h>
 #include <linux/slab.h>
 #include <linux/stat.h>
 #include <linux/blkdev.h>
@@ -32,7 +33,7 @@ static void rage_free_inode(struct inode *inode)
 
 static void rage_evict_inode(struct inode *inode)
 {
-	truncate_inode_pages_final(&inode->i_mapping);
+	truncate_inode_pages_final(inode->i_mapping);
 	clear_inode(inode);
 }
 
