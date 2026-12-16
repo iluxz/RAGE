@@ -8,7 +8,7 @@ permissions:
   contents: write
 
 jobs:
-  build:
+  build-windows:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -33,7 +33,10 @@ jobs:
         run: cargo build --release
 
       - name: Smoke test
-        run: .\target\release\rage.exe help
+        run: |
+          .\target\release\rage.exe help
+          .\target\release\rage.exe format smoke.rage 16
+          .\target\release\rage.exe selftest smoke.rage
 
       - name: Package
         shell: pwsh
@@ -48,13 +51,68 @@ jobs:
           Compress-Archive -Path $stage -DestinationPath "rage-windows-x86_64.zip"
           Compress-Archive -Path $stage -DestinationPath "rage-$ver-windows-x86_64.zip" -Force
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-zips
+          path: |
+            rage-windows-x86_64.zip
+            rage-v*-windows-x86_64.zip
+
+  build-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      # fuse feature = fuser with default-features=false (pure-rust mount,
+      # no libfuse/pkg-config needed on the runner)
+      - name: Build (with FUSE)
+        run: cargo build --release --features fuse
+
+      - name: Smoke test
+        run: |
+          ./target/release/rage help
+          ./target/release/rage format smoke.rage 16
+          ./target/release/rage selftest smoke.rage
+
+      - name: Package
+        run: |
+          ver="${{ github.ref_name }}"
+          stage="rage-$ver-linux-x86_64"
+          mkdir "$stage"
+          cp target/release/rage "$stage/"
+          cp README.md "$stage/"
+          cp rageicobetter.png "$stage/"
+          # stable asset name so /releases/latest/download/... never breaks
+          zip -r "rage-linux-x86_64.zip" "$stage"
+          zip -r "rage-$ver-linux-x86_64.zip" "$stage"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-zips
+          path: |
+            rage-linux-x86_64.zip
+            rage-v*-linux-x86_64.zip
+
+  release:
+    needs: [build-windows, build-linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+
       - name: Create release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        shell: pwsh
         run: |
-          gh release create "${{ github.ref_name }}" `
-            "rage-windows-x86_64.zip" `
-            "rage-${{ github.ref_name }}-windows-x86_64.zip" `
-            --title "RAGE ${{ github.ref_name }}" `
+          gh release create "${{ github.ref_name }}" \
+            "rage-windows-x86_64.zip" \
+            "rage-${{ github.ref_name }}-windows-x86_64.zip" \
+            "rage-linux-x86_64.zip" \
+            "rage-${{ github.ref_name }}-linux-x86_64.zip" \
+            --title "RAGE ${{ github.ref_name }}" \
             --generate-notes
