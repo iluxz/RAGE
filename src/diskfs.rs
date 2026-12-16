@@ -30,6 +30,10 @@ pub const INODES_PER_BLOCK: usize = BLOCK_SIZE / INODE_SIZE;
 pub const DIRENT_SIZE: usize = 256;
 pub const DIRENTS_PER_BLOCK: usize = BLOCK_SIZE / DIRENT_SIZE; // 16
 pub const MAX_NAME: usize = 252;
+/// name bytes that actually fit the on-disk dirent (256 - 8 header).
+/// rust's Dirent struct has name[252] but only DIRENT_SIZE bytes are ever
+/// persisted, so bytes 248..252 never survive a round trip.
+pub const PERSIST_NAME: usize = DIRENT_SIZE - 8; // 248
 pub const ROOT_INO: u32 = 1;
 /// journal blocks
 pub const JOURNAL_BLOCKS: u32 = 64;
@@ -131,7 +135,7 @@ impl Dirent {
     }
     pub fn set_name(&mut self, n: &str) {
         let b = n.as_bytes();
-        let l = b.len().min(MAX_NAME);
+        let l = b.len().min(PERSIST_NAME); // only 248 bytes are ever persisted
         self.name[..l].copy_from_slice(&b[..l]);
         self.name_len = l as u16;
     }
@@ -252,10 +256,10 @@ impl<'a> Txn<'a> {
     /// journal a block write (does NOT touch the real block yet)
     pub fn log_block(&mut self, target: u64, data: &[u8; BLOCK_SIZE]) -> Result<(), String> {
         if self.jh.head >= self.jh.slots {
-            // journal full: everything before tail is already applied+committed,
-            // so it is safe to wrap
-            self.jh.head = 0;
-            self.jh.tail = 0;
+            // never wrap mid-transaction: earlier records of THIS tx would be
+            // stranded past head and silently dropped on apply. the journal is
+            // reset by every commit, so full here means genuinely full.
+            return Err("journal full mid-transaction".into());
         }
         let (hb, db) = slot_blocks(self.sb, self.jh.head);
         let mut hdr = [0u8; BLOCK_SIZE];
@@ -510,6 +514,14 @@ impl BlockDev {
         let mut jh = read_journal_header(self, sb)?;
         jh.txid += 1;
         let txid = jh.txid;
+
+        // this batch must fit without wrapping: a mid-batch wrap would strand
+        // the records already written past the reset point. every prior batch
+        // is already applied + synced, so resetting here is safe.
+        if (jh.head as usize) + batch.len() + 1 > jh.slots as usize {
+            jh.head = 0;
+            jh.tail = 0;
+        }
 
         sb.state = 1; // DIRTY while this batch is in flight
         write_super(self, sb)?;
@@ -827,8 +839,8 @@ fn bmap(dev: &mut BlockDev, node: &Inode, lb: u32) -> Result<u32, String> {
         return Ok(0);
     }
     let idx = lb as usize - N_DIRECT;
-    if idx >= DIRENTS_PER_BLOCK * (BLOCK_SIZE / 4) {
-        return Ok(0); // beyond single-indirect capacity
+    if idx >= BLOCK_SIZE / 4 {
+        return Ok(0); // beyond single-indirect capacity (1024 entries)
     }
     let mut buf = [0u8; BLOCK_SIZE];
     dev.read_block(node.indirect as u64, &mut buf)?;
@@ -841,6 +853,11 @@ fn bmap_alloc(dev: &mut BlockDev, sb: &mut Superblock, node: &mut Inode, lb: u32
     let existing = bmap(dev, node, lb)?;
     if existing != 0 {
         return Ok(existing);
+    }
+    if (lb as usize) >= N_DIRECT + BLOCK_SIZE / 4 {
+        // single-indirect max: 12 + 1024 blocks = ~4 MiB. error instead of
+        // panicking on an out-of-range indirect index.
+        return Err(format!("file too large (single-indirect limit, logical block {lb})"));
     }
     let phys = alloc_block(dev, sb)?;
     if (lb as usize) < N_DIRECT {
@@ -992,6 +1009,10 @@ pub fn dir_append(
     name: &str,
     file_type: u16,
 ) -> Result<(), String> {
+    if name.is_empty() || name.len() > PERSIST_NAME {
+        // reject instead of silently truncating (truncated names collide)
+        return Err(format!("invalid name length {} (1..={PERSIST_NAME})", name.len()));
+    }
     let mut d = Dirent::empty();
     d.ino = ino;
     d.file_type = file_type;
