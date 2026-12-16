@@ -47,6 +47,7 @@ jobs:
 
   kernel:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -55,36 +56,4 @@ jobs:
       - name: Build module
         run: make -C kernel
       - name: Mount test — rust mkfs, kernel mounts, rust fscks
-        run: |
-          cargo build --release
-          ./target/release/rage format /tmp/rage.img 64
-          sudo insmod kernel/ragefs.ko
-          LOOP=$(sudo losetup -f --show /tmp/rage.img)
-          sudo mkdir -p /mnt/ragetest
-          sudo mount -t ragefs "$LOOP" /mnt/ragetest
-          # write + read back
-          echo "hello from the kernel module" | sudo tee /mnt/ragetest/hello.txt
-          grep -q "hello from the kernel module" /mnt/ragetest/hello.txt
-          # nested dirs
-          sudo mkdir /mnt/ragetest/sub
-          echo "nested" | sudo tee /mnt/ragetest/sub/nested.txt
-          test -f /mnt/ragetest/sub/nested.txt
-          grep -q nested /mnt/ragetest/sub/nested.txt
-          # rename + unlink
-          mv /mnt/ragetest/hello.txt /mnt/ragetest/renamed.txt
-          test -f /mnt/ragetest/renamed.txt
-          test ! -f /mnt/ragetest/hello.txt
-          # truncate via shell
-          : > /mnt/ragetest/renamed.txt
-          # rmdir
-          rm /mnt/ragetest/renamed.txt
-          rm /mnt/ragetest/sub/nested.txt
-          rmdir /mnt/ragetest/sub
-          ls -la /mnt/ragetest
-          # clean unmount, drop module
-          sudo umount /mnt/ragetest
-          sudo losetup -d "$LOOP"
-          sudo rmmod ragefs
-          # the rust fsck must accept everything the kernel wrote
-          ./target/release/rage check /tmp/rage.img
-          echo "kernel module round-trip OK"
+        run: bash kernel/ci-test.sh
