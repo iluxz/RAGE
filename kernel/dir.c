@@ -249,7 +249,7 @@ const struct file_operations rage_dir_ops = {
 
 /* create an empty file. VFS holds the parent's inode lock. */
 static int rage_create(struct mnt_idmap *idmap, struct inode *dir,
-		       struct dentry *dentry, umode_t mode)
+		       struct dentry *dentry, umode_t mode, bool excl)
 {
 	struct rage_sb_info *sbi = RAGE_SB(dir->i_sb);
 	struct rage_txn tx;
