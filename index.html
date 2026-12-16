@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RAGE — Resilient Archive for Guaranteed Existence</title>
+<meta name="description" content="RAGE is a journaled filesystem with its own on-disk format. every write keeps history, nothing is ever lost.">
+<meta property="og:title" content="RAGE — Resilient Archive for Guaranteed Existence">
+<meta property="og:description" content="a filesystem born from rage, engineered to never betray you.">
+<meta property="og:image" content="rageicobetter.png">
+<link rel="icon" href="rageicobetter.png">
+<link rel="stylesheet" href="assets/css/style.css">
+</head>
+<body>
+
+<!-- ═══════════ NAV ═══════════ -->
+<header class="nav">
+  <div class="nav-inner">
+    <a class="brand" href="#">
+      <img src="rageicobetter.png" alt="" class="brand-mark">
+      <span>RAGE</span>
+    </a>
+    <nav class="nav-links">
+      <a href="#why">why</a>
+      <a href="#how">how</a>
+      <a href="#features">features</a>
+      <a href="#compare">compare</a>
+      <a href="#phases">phases</a>
+      <a href="#usage">usage</a>
+      <a class="nav-cta" href="https://github.com/iluxz/RAGE" target="_blank" rel="noopener">GitHub ↗</a>
+    </nav>
+  </div>
+</header>
+
+<!-- ═══════════ HERO ═══════════ -->
+<section class="hero">
+  <div class="hero-inner">
+    <p class="mono-label">RAGEFS&nbsp;/&nbsp;v0.2.0&nbsp;/&nbsp;GPL-3.0</p>
+    <h1>Resilient Archive<br>for Guaranteed Existence</h1>
+    <p class="lede">
+      a filesystem born from rage, engineered to never betray you.
+      every write keeps history. <strong>nothing is ever lost.</strong>
+    </p>
+    <div class="cta-row">
+      <a class="btn btn-primary" href="https://github.com/iluxz/RAGE" target="_blank" rel="noopener">get the source</a>
+      <button class="btn btn-ghost" id="copy-cmd" data-cmd="cargo install --git https://github.com/iluxz/RAGE">
+        <span class="cmd-text">cargo install --git .../RAGE</span>
+        <span class="copied">copied ✓</span>
+      </button>
+    </div>
+
+    <div class="stats">
+      <div class="stat"><span class="stat-num">41</span><span class="stat-cap">tests green</span></div>
+      <div class="stat"><span class="stat-num">0</span><span class="stat-cap">bytes ever lost</span></div>
+      <div class="stat"><span class="stat-num">100%</span><span class="stat-cap">own on-disk format</span></div>
+      <div class="stat"><span class="stat-num">0</span><span class="stat-cap">lines of NTFS</span></div>
+    </div>
+  </div>
+</section>
+
+<!-- ═══════════ WHY ═══════════ -->
+<section class="section" id="why">
+  <div class="section-inner">
+    <p class="mono-label">01&nbsp;/&nbsp;ORIGIN</p>
+    <h2>windows rolled back my entire C: drive.</h2>
+    <div class="two-col">
+      <div class="col">
+        <p><code>hiberfil.sys</code> failed to load. half of the good things i did yesterday were gone — no warning, no recovery, no mercy.</p>
+        <p>that file has had the same bug since <strong>XP</strong>. twenty-five years. microsoft knows. they ship it anyway.</p>
+        <p>RAGE is the opposite: <strong>every write keeps history, nothing is ever lost.</strong></p>
+      </div>
+      <div class="col">
+        <div class="terminal">
+          <div class="terminal-bar"><span></span><span></span><span></span><span class="terminal-title">what windows did</span></div>
+          <pre><span class="t-dim">$</span> boot
+<span class="t-red">!</span> hiberfil.sys failed to load
+<span class="t-red">!</span> restoring C:\ to 10:50 AM
+<span class="t-dim">→</span> 5MB of work: <span class="t-red">gone</span>
+<span class="t-dim">→</span> shadow copies: <span class="t-red">gone</span>
+<span class="t-dim">→</span> recovery: <span class="t-red">none</span>
+<span class="t-red">✗</span> good morning, your data died overnight</pre>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ═══════════ HOW ═══════════ -->
+<section class="section alt" id="how">
+  <div class="section-inner">
+    <p class="mono-label">02&nbsp;/&nbsp;ARCHITECTURE</p>
+    <h2>from power on to guaranteed existence.</h2>
+    <p class="section-lede">four layers, zero NTFS. every write travels the same path — journal first, disk second, clean flag last.</p>
+
+    <div class="flow">
+      <div class="flow-step">
+        <span class="flow-num">1</span>
+        <h3>defer</h3>
+        <p>the write never touches the disk. block images accumulate in memory as a redo log.</p>
+      </div>
+      <div class="flow-arrow">→</div>
+      <div class="flow-step">
+        <span class="flow-num">2</span>
+        <h3>journal</h3>
+        <p>redo records + COMMIT marker hit the journal area and <strong>fsync</strong>. this is the point of no return.</p>
+      </div>
+      <div class="flow-arrow">→</div>
+      <div class="flow-step">
+        <span class="flow-num">3</span>
+        <h3>apply</h3>
+        <p>deferred blocks are written to their real locations. power can die here — the journal already knows.</p>
+      </div>
+      <div class="flow-arrow">→</div>
+      <div class="flow-step">
+        <span class="flow-num">4</span>
+        <h3>clean</h3>
+        <p>journal resets, superblock marked <span class="ok">CLEAN</span>. next mount finds nothing to do.</p>
+      </div>
+    </div>
+
+    <div class="terminal wide">
+      <div class="terminal-bar"><span></span><span></span><span></span><span class="terminal-title">disk layout — 4 KiB blocks</span></div>
+      <pre><span class="t-dim">block 0</span>        superblock            <span class="t-red">magic RAGEFS1</span>
+<span class="t-dim">block 1..64</span>     journal               <span class="t-dim">redo log, circular</span>
+<span class="t-dim">block 65</span>        allocation bitmap
+<span class="t-dim">block 66+</span>       inode table           <span class="t-dim">112-byte inodes</span>
+<span class="t-dim">rest</span>            data blocks           <span class="t-dim">direct + indirect</span></pre>
+    </div>
+  </div>
+</section>
+
+<!-- ═══════════ FEATURES ═══════════ -->
+<section class="section" id="features">
+  <div class="section-inner">
+    <p class="mono-label">03&nbsp;/&nbsp;CAPABILITIES</p>
+    <h2>what it actually does.</h2>
+
+    <div class="grid">
+      <article class="card">
+        <p class="card-tag">MOUNT</p>
+        <h3>image as a drive</h3>
+        <p><code>rage mountimg</code> serves raw sectors as a drive letter through WinFsp. no folder passthrough, no NTFS underneath — just your format, exposed to explorer.</p>
+      </article>
+      <article class="card">
+        <p class="card-tag">RECOVERY</p>
+        <h3>crash replay</h3>
+        <p>power dies mid-write? next mount scans the journal, replays every committed transaction, discards the rest. <span class="ok">DIRTY → CLEAN</span>.</p>
+      </article>
+      <article class="card">
+        <p class="card-tag">INTEGRITY</p>
+        <h3>fsck</h3>
+        <p><code>rage check</code> walks the tree, verifies bitmap ↔ inode ↔ dirent consistency, catches counter drift, orphan blocks, and <code>..</code> parent corruption.</p>
+      </article>
+      <article class="card">
+        <p class="card-tag">OFFLINE</p>
+        <h3>ls &amp; inspect</h3>
+        <p>read files and list directories straight out of an image without mounting it. debug a filesystem from the outside.</p>
+      </article>
+      <article class="card">
+        <p class="card-tag">HISTORY</p>
+        <h3>version store</h3>
+        <p>content-addressed snapshots on every save. <code>rage history</code>, <code>rage restore</code>, <code>rage diff</code> — git semantics for your files.</p>
+      </article>
+      <article class="card">
+        <p class="card-tag">PATHS</p>
+        <h3>nested directories</h3>
+        <p><code>mkdir -p</code> semantics, path walking, <code>.</code> / <code>..</code> accounting, non-empty rmdir refusal. the boring stuff, done right.</p>
+      </article>
+    </div>
+  </div>
+</section>
+
+<!-- ═══════════ COMPARE ═══════════ -->
+<section class="section alt" id="compare">
+  <div class="section-inner">
+    <p class="mono-label">04&nbsp;/&nbsp;HONEST COMPARISON</p>
+    <h2>where it wins, where it doesn't.</h2>
+    <p class="section-lede">RAGE is not faster than NTFS. it is not more compatible. it survives things NTFS is not designed to survive, and it remembers everything.</p>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>property</th><th class="col-rage">RAGE</th><th>NTFS</th><th>ext4</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>crash-safe journal</td><td class="col-rage ok">✓ redo log</td><td class="ok">✓</td><td class="ok">✓</td></tr>
+          <tr><td>per-file version history</td><td class="col-rage ok">✓ built in</td><td class="no">✗</td><td class="no">✗</td></tr>
+          <tr><td>mountable as drive (win)</td><td class="col-rage ok">✓ winfsp</td><td class="ok">✓ native</td><td class="no">✗</td></tr>
+          <tr><td>offline fsck / ls / cat</td><td class="col-rage ok">✓ rage check</td><td class="ok">✓ chkdsk</td><td class="ok">✓ fsck</td></tr>
+          <tr><td>own on-disk format</td><td class="col-rage ok">✓ RAGEFS1</td><td class="no">✗ closed</td><td class="ok">✓</td></tr>
+          <tr><td>proven at scale</td><td class="col-rage warn">~ days old</td><td class="ok">✓ 40 years</td><td class="ok">✓ 20 years</td></tr>
+          <tr><td>kernel module</td><td class="col-rage warn">~ usermode</td><td class="ok">✓</td><td class="ok">✓</td></tr>
+          <tr><td>deleted your work while "restoring"</td><td class="col-rage ok">no</td><td class="no">ask hiberfil</td><td class="no">—</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="fineprint">the last row is the only one that matters. it is also the reason this project exists.</p>
+  </div>
+</section>
+
+<!-- ═══════════ PHASES ═══════════ -->
+<section class="section" id="phases">
+  <div class="section-inner">
+    <p class="mono-label">05&nbsp;/&nbsp;ROADMAP</p>
+    <h2>phases.</h2>
+
+    <ul class="phase-list">
+      <li class="phase done">
+        <span class="dot"></span>
+        <div>
+          <h3>phase 1 — CLI</h3>
+          <p>format, save, history, restore, diff, verify, watch. the version store.</p>
+        </div>
+        <span class="phase-status">shipped</span>
+      </li>
+      <li class="phase done">
+        <span class="dot"></span>
+        <div>
+          <h3>phase 2 — winfsp drive</h3>
+          <p>folder mount + RAGEFS image mount as drive letters, auto-snapshot on close.</p>
+        </div>
+        <span class="phase-status">shipped</span>
+      </li>
+      <li class="phase done">
+        <span class="dot"></span>
+        <div>
+          <h3>phase 3 — in-drive history</h3>
+          <p><code>.history</code> namespace — browse every version in explorer, read-only.</p>
+        </div>
+        <span class="phase-status">shipped</span>
+      </li>
+      <li class="phase done">
+        <span class="dot"></span>
+        <div>
+          <h3>phase 4 — RAGEFS on-disk format</h3>
+          <p>superblock, bitmap, inodes, journal, fsck, offline tools. zero NTFS.</p>
+        </div>
+        <span class="phase-status">shipped</span>
+      </li>
+      <li class="phase">
+        <span class="dot"></span>
+        <div>
+          <h3>phase 5 — linux</h3>
+          <p>FUSE shim so RAGEFS images mount on linux too.</p>
+        </div>
+        <span class="phase-status">planned</span>
+      </li>
+      <li class="phase">
+        <span class="dot"></span>
+        <div>
+          <h3>phase 6 — kernel module</h3>
+          <p>a real in-kernel filesystem. the "your dad" tier.</p>
+        </div>
+        <span class="phase-status">planned</span>
+      </li>
+    </ul>
+  </div>
+</section>
+
+<!-- ═══════════ USAGE ═══════════ -->
+<section class="section alt" id="usage">
+  <div class="section-inner">
+    <p class="mono-label">06&nbsp;/&nbsp;USAGE</p>
+    <h2>eight commands.</h2>
+
+    <div class="cmd-grid">
+      <div class="cmd"><code>rage format &lt;img&gt; [MB]</code><span>format a raw RAGEFS image</span></div>
+      <div class="cmd"><code>rage mountimg &lt;img&gt; [d]</code><span>mount an image as a drive</span></div>
+      <div class="cmd"><code>rage mount [dir] [d]</code><span>mount a folder as a drive</span></div>
+      <div class="cmd"><code>rage check &lt;img&gt;</code><span>fsck — verify consistency</span></div>
+      <div class="cmd"><code>rage ls &lt;img&gt; [path]</code><span>list a directory offline</span></div>
+      <div class="cmd"><code>rage inspect &lt;img&gt; &lt;f&gt;</code><span>read a file offline</span></div>
+      <div class="cmd"><code>rage history &lt;file&gt;</code><span>every version ever</span></div>
+      <div class="cmd"><code>rage restore &lt;file&gt; [n]</code><span>restore version n</span></div>
+      <div class="cmd"><code>rage save</code><span>snapshot all changes</span></div>
+      <div class="cmd"><code>rage watch</code><span>auto-snapshot on change</span></div>
+      <div class="cmd"><code>rage verify</code><span>prove every hash intact</span></div>
+      <div class="cmd"><code>rage info &lt;img&gt;</code><span>superblock + layout</span></div>
+    </div>
+
+    <div class="terminal wide">
+      <div class="terminal-bar"><span></span><span></span><span></span><span class="terminal-title">a full round trip</span></div>
+      <pre><span class="t-dim">$</span> rage format disk.rage 64
+<span class="t-dim">$</span> rage mountimg disk.rage R:
+<span class="t-ok">rage: mounted — raw sectors, journal-logged, zero NTFS.</span>
+
+<span class="t-dim">$</span> <span class="t-dim">(write files through R:\ in explorer...)</span>
+
+<span class="t-dim">$</span> rage check disk.rage
+checked: 4 files, 2 dirs, 31 blocks in use, 0 orphan block(s)
+<span class="t-ok">FILESYSTEM CLEAN</span>
+
+<span class="t-dim">$</span> rage history important.txt
+  [0] 01fd93ce29ad  27 bytes
+  [1] 6c3be7c6eeb1  36 bytes
+<span class="t-dim">$</span> rage restore important.txt 0
+<span class="t-ok">rage: previous state was snapshotted first — nothing lost</span></pre>
+    </div>
+  </div>
+</section>
+
+<!-- ═══════════ CTA ═══════════ -->
+<section class="section cta">
+  <div class="section-inner center">
+    <p class="mono-label">07&nbsp;/&nbsp;SOURCE</p>
+    <h2>open source, always will be.</h2>
+    <p class="section-lede">forking is allowed. contributions are welcome. the acronym is not affiliated with Rockstar's RAGE engine.</p>
+    <div class="cta-row center">
+      <a class="btn btn-primary" href="https://github.com/iluxz/RAGE" target="_blank" rel="noopener">github.com/iluxz/RAGE</a>
+      <a class="btn btn-ghost" href="https://github.com/iluxz/RAGE/issues" target="_blank" rel="noopener">report an issue</a>
+    </div>
+  </div>
+</section>
+
+<!-- ═══════════ FOOTER ═══════════ -->
+<footer class="footer">
+  <div class="footer-inner">
+    <div class="footer-brand">
+      <img src="rageicobetter.png" alt="" class="brand-mark">
+      <span>RAGE</span>
+    </div>
+    <p class="footer-tag">Resilient Archive for Guaranteed Existence</p>
+    <p class="footer-meta">GPL-3.0 · built after windows ate 5MB of work · not affiliated with Rockstar Games</p>
+  </div>
+</footer>
+
+<script src="assets/js/main.js"></script>
+</body>
+</html>
