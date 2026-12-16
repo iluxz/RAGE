@@ -11,11 +11,11 @@ use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::path::PathBuf;
 use std::sync::Mutex;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime};
 
 use fuser::{
-    FileAttr, FileType, Filesystem, ReplyAttr, ReplyData, ReplyDirectory, ReplyEmpty, ReplyEntry,
-    ReplyOpen, ReplyStatfs, Request, TimeOrNow,
+    FileAttr, FileType, Filesystem, ReplyAttr, ReplyCreate, ReplyData, ReplyDirectory, ReplyEmpty,
+    ReplyEntry, ReplyOpen, ReplyStatfs, ReplyWrite, Request, TimeOrNow,
 };
 
 use crate::diskfs::{self, BlockDev, Superblock, BLOCK_SIZE, ROOT_INO};
@@ -28,7 +28,7 @@ type Ino = u64;
 pub struct RageFuse {
     dev: Mutex<BlockDev>,
     sb: Mutex<Superblock>,
-    /// ino → absolute path inside the image (fuse addresses by ino, diskfs by path)
+    /// ino → path inside the image (fuse addresses by ino, diskfs by path)
     paths: Mutex<HashMap<Ino, String>>,
 }
 
@@ -65,10 +65,10 @@ impl RageFuse {
     }
 
     /// read a diskfs inode → fuse FileAttr
-    fn attr_of(&self, ino: Ino, path: &str) -> Result<FileAttr, String> {
-        let dev = self.dev.lock().unwrap();
+    fn attr_of(&self, ino: Ino, _path: &str) -> Result<FileAttr, String> {
+        let mut dev = self.dev.lock().unwrap();
         let sb = self.sb.lock().unwrap();
-        let node = diskfs::read_inode(&dev, &sb, ino as u32)?;
+        let node = diskfs::read_inode(&mut dev, &sb, ino as u32)?;
         let (kind, size) = if node.is_dir() {
             (FileType::Directory, 0)
         } else {
@@ -92,7 +92,6 @@ impl RageFuse {
             rdev: 0,
             flags: 0,
             blksize: BLOCK_SIZE as u32,
-            padding: 0,
         })
     }
 
@@ -105,9 +104,9 @@ impl RageFuse {
         } else {
             format!("{parent_path}/{name_str}")
         };
-        let dev = self.dev.lock().unwrap();
+        let mut dev = self.dev.lock().unwrap();
         let sb = self.sb.lock().unwrap();
-        let ino = diskfs::path_lookup(&dev, &sb, &child_path)
+        let ino = diskfs::path_lookup(&mut dev, &sb, &child_path)
             .map_err(|_| libc::ENOENT)?
             .ok_or(libc::ENOENT)?;
         drop(dev);
@@ -118,22 +117,38 @@ impl RageFuse {
 }
 
 fn errno(e: String) -> i32 {
-    if e.contains("not found") || e.contains("does not exist") {
+    let l = e.to_lowercase();
+    if l.contains("no space") || l.contains("full") {
+        libc::ENOSPC
+    } else if l.contains("not found") || l.contains("does not exist") {
         libc::ENOENT
-    } else if e.contains("denied") || e.contains("read-only") {
+    } else if l.contains("denied") || l.contains("read-only") {
         libc::EACCES
-    } else if e.contains("not a directory") {
+    } else if l.contains("not a directory") {
         libc::ENOTDIR
-    } else if e.contains("is a directory") || e.contains("directory not empty") {
-        if e.contains("not empty") {
-            libc::ENOTEMPTY
-        } else {
-            libc::EISDIR
-        }
-    } else if e.contains("already exists") {
+    } else if l.contains("not empty") {
+        libc::ENOTEMPTY
+    } else if l.contains("is a directory") {
+        libc::EISDIR
+    } else if l.contains("already exists") {
         libc::EEXIST
     } else {
         libc::EIO
+    }
+}
+
+fn join(base: &str, name: &str) -> String {
+    if base.is_empty() {
+        name.to_string()
+    } else {
+        format!("{base}/{name}")
+    }
+}
+
+fn split_parent(path: &str) -> (String, String) {
+    match path.rfind('/') {
+        Some(i) => (path[..i].to_string(), path[i + 1..].to_string()),
+        None => (String::new(), path.to_string()),
     }
 }
 
@@ -181,14 +196,14 @@ impl Filesystem for RageFuse {
             None => return reply.error(libc::ENOENT),
         };
 
-        // truncate (the one setattr use we care about — create/open flows hit this)
+        // truncate (the main setattr use — create/open flows hit this)
         if let Some(new_size) = size {
             let res = {
                 let mut dev = self.dev.lock().unwrap();
                 let mut sb = self.sb.lock().unwrap();
                 let ino32 = ino as u32;
                 (|| -> std::result::Result<(), String> {
-                    let mut node = diskfs::read_inode(&dev, &sb, ino32)?;
+                    let mut node = diskfs::read_inode(&mut dev, &sb, ino32)?;
                     diskfs::file_truncate(&mut dev, &mut sb, &mut node, new_size)?;
                     diskfs::write_inode(&mut dev, &sb, ino32, &node)?;
                     diskfs::write_super(&mut dev, &sb)
@@ -206,7 +221,7 @@ impl Filesystem for RageFuse {
                 let sb = self.sb.lock().unwrap();
                 let ino32 = ino as u32;
                 (|| -> std::result::Result<(), String> {
-                    let mut node = diskfs::read_inode(&dev, &sb, ino32)?;
+                    let mut node = diskfs::read_inode(&mut dev, &sb, ino32)?;
                     node.mtime = diskfs::now();
                     node.ctime = node.mtime;
                     diskfs::write_inode(&mut dev, &sb, ino32, &node)
@@ -243,14 +258,14 @@ impl Filesystem for RageFuse {
         _lock_owner: Option<u64>,
         reply: ReplyData,
     ) {
-        let dev = self.dev.lock().unwrap();
+        let mut dev = self.dev.lock().unwrap();
         let sb = self.sb.lock().unwrap();
-        let node = match diskfs::read_inode(&dev, &sb, ino as u32) {
+        let node = match diskfs::read_inode(&mut dev, &sb, ino as u32) {
             Ok(n) => n,
             Err(e) => return reply.error(errno(e)),
         };
         let mut buf = vec![0u8; size as usize];
-        match diskfs::file_read(&dev, &node, offset.max(0) as u64, &mut buf) {
+        match diskfs::file_read(&mut dev, &node, offset.max(0) as u64, &mut buf) {
             Ok(n) => {
                 buf.truncate(n);
                 reply.data(&buf);
@@ -269,14 +284,14 @@ impl Filesystem for RageFuse {
         _write_flags: u32,
         _flags: i32,
         _lock_owner: Option<u64>,
-        reply: ReplyData,
+        reply: ReplyWrite,
     ) {
         let res = {
             let mut dev = self.dev.lock().unwrap();
             let mut sb = self.sb.lock().unwrap();
             let ino32 = ino as u32;
             (|| -> std::result::Result<usize, String> {
-                let mut node = diskfs::read_inode(&dev, &sb, ino32)?;
+                let mut node = diskfs::read_inode(&mut dev, &sb, ino32)?;
                 let n = diskfs::file_write(&mut dev, &mut sb, &mut node, offset.max(0) as u64, data)?;
                 diskfs::write_inode(&mut dev, &sb, ino32, &node)?;
                 diskfs::write_super(&mut dev, &sb)?;
@@ -301,26 +316,43 @@ impl Filesystem for RageFuse {
             Some(p) => p,
             None => return reply.error(libc::ENOENT),
         };
-        let entries = {
-            let dev = self.dev.lock().unwrap();
+
+        let (entries, parent_ino) = {
+            let mut dev = self.dev.lock().unwrap();
             let sb = self.sb.lock().unwrap();
-            let node = match diskfs::read_inode(&dev, &sb, ino as u32) {
+            let node = match diskfs::read_inode(&mut dev, &sb, ino as u32) {
                 Ok(n) => n,
                 Err(e) => return reply.error(errno(e)),
             };
             if !node.is_dir() {
                 return reply.error(libc::ENOTDIR);
             }
-            match diskfs::dir_read(&dev, &node) {
+            let entries = match diskfs::dir_read(&mut dev, &node) {
                 Ok(e) => e,
                 Err(e) => return reply.error(errno(e)),
-            }
+            };
+            // parent ino for the ".." entry
+            let parent_ino = if path.is_empty() {
+                ROOT_INO as Ino
+            } else {
+                let (pp, _) = split_parent(&path);
+                if pp.is_empty() {
+                    ROOT_INO as Ino
+                } else {
+                    diskfs::path_lookup(&mut dev, &sb, &pp)
+                        .ok()
+                        .flatten()
+                        .map(|i| i as Ino)
+                        .unwrap_or(ROOT_INO as Ino)
+                }
+            };
+            (entries, parent_ino)
         };
 
         // fuse offsets: 0 = ".", 1 = "..", then children (index+2)
-        let mut all: Vec<(u64, String, FileType, u64)> = vec![
-            (ino, ".".into(), FileType::Directory, ino),
-            (ino, "..".into(), FileType::Directory, ino),
+        let mut all: Vec<(Ino, String, FileType)> = vec![
+            (ino, ".".into(), FileType::Directory),
+            (parent_ino, "..".into(), FileType::Directory),
         ];
         for d in &entries {
             if d.ino == 0 {
@@ -334,18 +366,14 @@ impl Filesystem for RageFuse {
                 FileType::RegularFile
             };
             // register child paths so subsequent lookups work
-            let child_path = if path.is_empty() {
-                name.clone()
-            } else {
-                format!("{path}/{name}")
-            };
-            self.register(child_ino, child_path);
-            all.push((child_ino, name, kind, child_ino));
+            self.register(child_ino, join(&path, &name));
+            all.push((child_ino, name, kind));
         }
 
-        for (i, (child_ino, name, kind, _)) in all.iter().enumerate().skip(offset as usize) {
-            if reply.add(*child_ino, (i + 1) as u64, *kind, name) != 0 {
-                break; // buffer full
+        for (i, (child_ino, name, kind)) in all.iter().enumerate().skip(offset as usize) {
+            // add() returns true when the reply buffer is full
+            if reply.add(*child_ino, (i + 1) as i64, *kind, name) {
+                break;
             }
         }
         reply.ok();
@@ -364,12 +392,7 @@ impl Filesystem for RageFuse {
             Some(p) => p,
             None => return reply.error(libc::ENOENT),
         };
-        let name_str = name.to_string_lossy().to_string();
-        let new_path = if parent_path.is_empty() {
-            name_str
-        } else {
-            format!("{parent_path}/{name_str}")
-        };
+        let new_path = join(&parent_path, &name.to_string_lossy());
 
         let res = {
             let mut dev = self.dev.lock().unwrap();
@@ -395,18 +418,13 @@ impl Filesystem for RageFuse {
         _mode: u32,
         _umask: u32,
         _flags: i32,
-        reply: ReplyEntry,
+        reply: ReplyCreate,
     ) {
         let parent_path = match self.path_of(parent) {
             Some(p) => p,
             None => return reply.error(libc::ENOENT),
         };
-        let name_str = name.to_string_lossy().to_string();
-        let new_path = if parent_path.is_empty() {
-            name_str
-        } else {
-            format!("{parent_path}/{name_str}")
-        };
+        let new_path = join(&parent_path, &name.to_string_lossy());
 
         let res = {
             let mut dev = self.dev.lock().unwrap();
@@ -419,23 +437,18 @@ impl Filesystem for RageFuse {
         };
         self.register(ino as Ino, new_path.clone());
         match self.attr_of(ino as Ino, &new_path) {
-            Ok(attr) => reply.entry(&TTL, &attr, 0),
+            // (ttl, attr, generation, fh, flags)
+            Ok(attr) => reply.created(&TTL, &attr, 0, 0, 0),
             Err(e) => reply.error(errno(e)),
         }
     }
 
     fn unlink(&mut self, _req: &Request, parent: Ino, name: &OsStr, reply: ReplyEmpty) {
-        let _ = parent;
         let path = match self.path_of(parent) {
             Some(p) => p,
             None => return reply.error(libc::ENOENT),
         };
-        let name_str = name.to_string_lossy().to_string();
-        let full = if path.is_empty() {
-            name_str
-        } else {
-            format!("{path}/{name_str}")
-        };
+        let full = join(&path, &name.to_string_lossy());
         let res = {
             let mut dev = self.dev.lock().unwrap();
             let mut sb = self.sb.lock().unwrap();
@@ -444,8 +457,7 @@ impl Filesystem for RageFuse {
         match res {
             Ok(()) => {
                 // drop stale cache entries for the removed file
-                let mut cache = self.paths.lock().unwrap();
-                cache.retain(|_, p| *p != full);
+                self.paths.lock().unwrap().retain(|_, p| *p != full);
                 reply.ok();
             }
             Err(e) => reply.error(errno(e)),
@@ -457,12 +469,7 @@ impl Filesystem for RageFuse {
             Some(p) => p,
             None => return reply.error(libc::ENOENT),
         };
-        let name_str = name.to_string_lossy().to_string();
-        let full = if path.is_empty() {
-            name_str
-        } else {
-            format!("{path}/{name_str}")
-        };
+        let full = join(&path, &name.to_string_lossy());
         let res = {
             let mut dev = self.dev.lock().unwrap();
             let mut sb = self.sb.lock().unwrap();
@@ -470,8 +477,11 @@ impl Filesystem for RageFuse {
         };
         match res {
             Ok(()) => {
-                let mut cache = self.paths.lock().unwrap();
-                cache.retain(|_, p| *p != full && !p.starts_with(&format!("{full}/")));
+                let prefix = format!("{full}/");
+                self.paths
+                    .lock()
+                    .unwrap()
+                    .retain(|_, p| *p != full && !p.starts_with(&prefix));
                 reply.ok();
             }
             Err(e) => reply.error(errno(e)),
@@ -496,45 +506,36 @@ impl Filesystem for RageFuse {
             Some(p) => p,
             None => return reply.error(libc::ENOENT),
         };
-        let old_name = name.to_string_lossy().to_string();
-        let new_name = newname.to_string_lossy().to_string();
-        let join = |base: &str, n: &str| -> String {
-            if base.is_empty() {
-                n.to_string()
-            } else {
-                format!("{base}/{n}")
-            }
-        };
-        let from = join(&pp, &old_name);
-        let to = join(&np, &new_name);
+        let from = join(&pp, &name.to_string_lossy());
+        let to = join(&np, &newname.to_string_lossy());
 
         let res = {
             let mut dev = self.dev.lock().unwrap();
             let mut sb = self.sb.lock().unwrap();
             (|| -> std::result::Result<(), String> {
-                let ino = diskfs::path_lookup(&dev, &sb, &from)?
+                let ino = diskfs::path_lookup(&mut dev, &sb, &from)?
                     .ok_or_else(|| format!("{from} not found"))?;
-                let node = diskfs::read_inode(&dev, &sb, ino)?;
+                let node = diskfs::read_inode(&mut dev, &sb, ino)?;
                 if node.is_dir() {
                     return Err("directory rename unsupported".into());
                 }
-                if diskfs::path_lookup(&dev, &sb, &to)?.is_some() {
+                if diskfs::path_lookup(&mut dev, &sb, &to)?.is_some() {
                     diskfs::unlink(&mut dev, &mut sb, &to)?;
                 }
                 let (fp, fn_) = split_parent(&from);
                 let (tp, tn) = split_parent(&to);
-                let pf_ino = diskfs::path_lookup(&dev, &sb, &fp)?
+                let pf_ino = diskfs::path_lookup(&mut dev, &sb, &fp)?
                     .ok_or_else(|| format!("{fp} not found"))?;
                 let pt_ino = if tp.is_empty() {
-                    diskfs::ROOT_INO
+                    ROOT_INO
                 } else {
-                    diskfs::path_lookup(&dev, &sb, &tp)?
+                    diskfs::path_lookup(&mut dev, &sb, &tp)?
                         .ok_or_else(|| format!("{tp} not found"))?
                 };
-                let mut pf = diskfs::read_inode(&dev, &sb, pf_ino)?;
+                let mut pf = diskfs::read_inode(&mut dev, &sb, pf_ino)?;
                 diskfs::dir_remove(&mut dev, &mut pf, &fn_)?;
                 diskfs::write_inode(&mut dev, &sb, pf_ino, &pf)?;
-                let mut pt = diskfs::read_inode(&dev, &sb, pt_ino)?;
+                let mut pt = diskfs::read_inode(&mut dev, &sb, pt_ino)?;
                 diskfs::dir_append(&mut dev, &mut sb, &mut pt, ino, &tn, diskfs::S_IFREG)?;
                 diskfs::write_inode(&mut dev, &sb, pt_ino, &pt)?;
                 diskfs::write_super(&mut dev, &sb)
@@ -542,14 +543,14 @@ impl Filesystem for RageFuse {
         };
         match res {
             Ok(()) => {
-                // re-key the cache
+                // re-key the cache for the moved file
                 let mut cache = self.paths.lock().unwrap();
-                let moved: Vec<(Ino, String)> = cache
+                let moved: Vec<Ino> = cache
                     .iter()
                     .filter(|(_, p)| **p == from)
-                    .map(|(i, p)| (*i, p.clone()))
+                    .map(|(i, _)| *i)
                     .collect();
-                for (i, _) in moved {
+                for i in moved {
                     cache.insert(i, to.clone());
                 }
                 reply.ok();
@@ -568,7 +569,7 @@ impl Filesystem for RageFuse {
             sb.inode_count as u64,
             BLOCK_SIZE as u32,
             255,
-            0,
+            BLOCK_SIZE as u32,
         );
     }
 
@@ -608,13 +609,6 @@ impl Filesystem for RageFuse {
     }
 }
 
-fn split_parent(path: &str) -> (String, String) {
-    match path.rfind('/') {
-        Some(i) => (path[..i].to_string(), path[i + 1..].to_string()),
-        None => (String::new(), path.to_string()),
-    }
-}
-
 /// mount and run until ctrl-c / fusermount
 pub fn mount_and_run(image: PathBuf, mountpoint: PathBuf) -> std::result::Result<(), String> {
     let fs = RageFuse::open(&image)?;
@@ -622,15 +616,16 @@ pub fn mount_and_run(image: PathBuf, mountpoint: PathBuf) -> std::result::Result
         fuser::MountOption::RW,
         fuser::MountOption::FSName("ragefs".into()),
         fuser::MountOption::Subtype("rage".into()),
-        fuser::MountOption::NoExec,
     ];
     println!(
         "rage: mounted {} at {} — raw sectors, journaled, zero NTFS.",
         image.display(),
         mountpoint.display()
     );
-    println!("rage: every write survives a power cut. umount with: fusermount -u {}",
-        mountpoint.display());
+    println!(
+        "rage: every write survives a power cut. unmount with: fusermount -u {}",
+        mountpoint.display()
+    );
     fuser::mount2(fs, &mountpoint, &options).map_err(|e| format!("mount: {e}"))?;
     Ok(())
 }
