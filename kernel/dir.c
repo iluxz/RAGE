@@ -248,8 +248,8 @@ const struct file_operations rage_dir_ops = {
 };
 
 /* create an empty file. VFS holds the parent's inode lock. */
-static int rage_create(struct mnt_idmap *idmap, struct inode *dir,
-		       struct dentry *dentry, umode_t mode, bool excl)
+static int rage_create(const struct mnt_idmap *idmap, struct inode *dir,
+		       struct dentry *dentry, umode_t mode)
 {
 	struct rage_sb_info *sbi = RAGE_SB(dir->i_sb);
 	struct rage_txn tx;
@@ -306,8 +306,8 @@ out_unlock:
 	return err;
 }
 
-static int rage_mkdir(struct mnt_idmap *idmap, struct inode *dir,
-		      struct dentry *dentry, umode_t mode)
+static struct dentry *rage_mkdir(const struct mnt_idmap *idmap, struct inode *dir,
+				 struct dentry *dentry, umode_t mode)
 {
 	struct rage_sb_info *sbi = RAGE_SB(dir->i_sb);
 	struct rage_txn tx;
@@ -316,7 +316,7 @@ static int rage_mkdir(struct mnt_idmap *idmap, struct inode *dir,
 	int err;
 
 	if (dentry->d_name.len > RAGE_MAX_NAME)
-		return -ENAMETOOLONG;
+		return ERR_PTR(-ENAMETOOLONG);
 
 	mutex_lock(&sbi->lock);
 	err = rage_txn_begin(&tx, sbi);
@@ -388,15 +388,15 @@ static int rage_mkdir(struct mnt_idmap *idmap, struct inode *dir,
 
 	inode = rage_iget(dir->i_sb, ino);
 	if (IS_ERR(inode))
-		return PTR_ERR(inode);
+		return ERR_CAST(inode);
 	d_instantiate(dentry, inode);
-	return 0;
+	return NULL;	/* vfs keeps the dentry we instantiated */
 
 out_abort:
 	rage_txn_abort(&tx);
 out_unlock:
 	mutex_unlock(&sbi->lock);
-	return err;
+	return ERR_PTR(err);
 }
 
 static int rage_unlink(struct inode *dir, struct dentry *dentry)
@@ -483,7 +483,7 @@ out_unlock:
 }
 
 /* files only for now — same scope as the fuse layer */
-static int rage_rename(struct mnt_idmap *idmap, struct inode *old_dir,
+static int rage_rename(const struct mnt_idmap *idmap, struct inode *old_dir,
 		       struct dentry *old_dentry, struct inode *new_dir,
 		       struct dentry *new_dentry, unsigned int flags)
 {
