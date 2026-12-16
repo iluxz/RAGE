@@ -248,7 +248,7 @@ const struct file_operations rage_dir_ops = {
 };
 
 /* create an empty file. VFS holds the parent's inode lock. */
-static int rage_create(const struct mnt_idmap *idmap, struct inode *dir,
+static int rage_create(struct mnt_idmap *idmap, struct inode *dir,
 		       struct dentry *dentry, umode_t mode)
 {
 	struct rage_sb_info *sbi = RAGE_SB(dir->i_sb);
@@ -306,7 +306,7 @@ out_unlock:
 	return err;
 }
 
-static struct dentry *rage_mkdir(const struct mnt_idmap *idmap, struct inode *dir,
+static struct dentry *rage_mkdir(struct mnt_idmap *idmap, struct inode *dir,
 				 struct dentry *dentry, umode_t mode)
 {
 	struct rage_sb_info *sbi = RAGE_SB(dir->i_sb);
@@ -483,7 +483,7 @@ out_unlock:
 }
 
 /* files only for now — same scope as the fuse layer */
-static int rage_rename(const struct mnt_idmap *idmap, struct inode *old_dir,
+static int rage_rename(struct mnt_idmap *idmap, struct inode *old_dir,
 		       struct dentry *old_dentry, struct inode *new_dir,
 		       struct dentry *new_dentry, unsigned int flags)
 {
