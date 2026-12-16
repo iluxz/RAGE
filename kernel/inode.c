@@ -493,7 +493,7 @@ const struct file_operations rage_file_ops = {
 };
 
 /* truncate / chmod / chown / utimes — all journaled */
-int rage_setattr(const struct mnt_idmap *idmap, struct dentry *dentry, struct iattr *attr)
+int rage_setattr(struct mnt_idmap *idmap, struct dentry *dentry, struct iattr *attr)
 {
 	struct inode *inode = d_inode(dentry);
 	struct rage_sb_info *sbi = RAGE_SB(inode->i_sb);

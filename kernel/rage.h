@@ -184,7 +184,7 @@ int  rage_dir_remove(struct rage_txn *tx, struct rage_sb_info *sbi, struct inode
 int  rage_dir_is_empty(struct super_block *sb, struct inode *dir);
 
 /* inode.c */
-int  rage_setattr(const struct mnt_idmap *idmap, struct dentry *dentry, struct iattr *attr);
+int  rage_setattr(struct mnt_idmap *idmap, struct dentry *dentry, struct iattr *attr);
 int  rage_fsync(struct file *file, loff_t start, loff_t end, int datasync);
 
 /* externs */
