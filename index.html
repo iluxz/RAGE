@@ -26,7 +26,9 @@
       <a href="#features">features</a>
       <a href="#compare">compare</a>
       <a href="#phases">phases</a>
+      <a href="#install">install</a>
       <a href="#usage">usage</a>
+      <a href="#wiki">wiki</a>
       <a class="nav-cta" href="https://github.com/iluxz/RAGE" target="_blank" rel="noopener">GitHub ↗</a>
     </nav>
   </div>
@@ -263,10 +265,56 @@
   </div>
 </section>
 
+<!-- ═══════════ INSTALL ═══════════ -->
+<section class="section" id="install">
+  <div class="section-inner">
+    <p class="mono-label">06&nbsp;/&nbsp;INSTALL</p>
+    <h2>get it running.</h2>
+    <p class="section-lede">RAGE is a Rust binary. three steps: clone, build, run. WinFsp is only needed if you want drive-letter mounting.</p>
+
+    <div class="install-grid">
+      <div class="install-step">
+        <span class="install-num">1</span>
+        <h3>clone</h3>
+        <div class="terminal">
+          <div class="terminal-bar"><span></span><span></span><span></span><span class="terminal-title">terminal</span></div>
+          <pre>git clone https://github.com/iluxz/RAGE.git
+cd RAGE</pre>
+        </div>
+      </div>
+      <div class="install-step">
+        <span class="install-num">2</span>
+        <h3>build</h3>
+        <div class="terminal">
+          <div class="terminal-bar"><span></span><span></span><span></span><span class="terminal-title">terminal</span></div>
+          <pre>cargo build --release</pre>
+        </div>
+        <p class="install-note">needs a Rust toolchain (<code>rustup</code>). on Windows, <code>winfsp</code> is pulled in automatically as a build dependency.</p>
+      </div>
+      <div class="install-step">
+        <span class="install-num">3</span>
+        <h3>run</h3>
+        <div class="terminal">
+          <div class="terminal-bar"><span></span><span></span><span></span><span class="terminal-title">terminal</span></div>
+          <pre>./target/release/rage help
+# or add it to PATH:
+cargo install --path .</pre>
+        </div>
+      </div>
+    </div>
+
+    <div class="callout">
+      <p class="callout-tag">WINDOWS · DRIVE MOUNTING</p>
+      <p>mounting images or folders as drive letters needs <a href="https://github.com/winfsp/winfsp" target="_blank" rel="noopener">WinFsp</a> installed — a one-time driver install (<code>winfsp-2.2.x64.msi</code>, ~2 MB). everything else (<code>format</code>, <code>check</code>, <code>ls</code>, <code>inspect</code>, <code>history</code>, <code>restore</code>) works without it.</p>
+      <p class="install-note">no partitioning, no disk management — WinFsp creates a fake drive letter from thin air. your disks are untouched.</p>
+    </div>
+  </div>
+</section>
+
 <!-- ═══════════ USAGE ═══════════ -->
 <section class="section alt" id="usage">
   <div class="section-inner">
-    <p class="mono-label">06&nbsp;/&nbsp;USAGE</p>
+    <p class="mono-label">07&nbsp;/&nbsp;USAGE</p>
     <h2>eight commands.</h2>
 
     <div class="cmd-grid">
@@ -305,10 +353,99 @@ checked: 4 files, 2 dirs, 31 blocks in use, 0 orphan block(s)
   </div>
 </section>
 
+<!-- ═══════════ WIKI ═══════════ -->
+<section class="section" id="wiki">
+  <div class="section-inner">
+    <p class="mono-label">08&nbsp;/&nbsp;WIKI</p>
+    <h2>how do i…</h2>
+    <p class="section-lede">short answers to the questions you'll actually ask. full docs live in the repo.</p>
+
+    <div class="wiki-grid">
+      <details class="wiki-item">
+        <summary>…format a disk image?</summary>
+        <div class="wiki-body">
+          <p>creates a raw RAGEFS image, default 64 MiB:</p>
+          <pre class="code-block">rage format disk.rage 64</pre>
+          <p>no partitioning, no admin needed — it's just a file until you mount it.</p>
+        </div>
+      </details>
+
+      <details class="wiki-item">
+        <summary>…mount it as a drive?</summary>
+        <div class="wiki-body">
+          <p>requires WinFsp installed (see <a href="#install">install</a>):</p>
+          <pre class="code-block">rage mountimg disk.rage R:</pre>
+          <p><code>R:</code> appears in explorer. every write is journal-logged. <code>rage umount R:</code> when done.</p>
+        </div>
+      </details>
+
+      <details class="wiki-item">
+        <summary>…recover after a crash?</summary>
+        <div class="wiki-body">
+          <p>you don't — it recovers itself. if the superblock says <code>DIRTY</code>, the next mount replays the journal:</p>
+          <pre class="code-block">rage check disk.rage
+# state: DIRTY (unclean shutdown) — replaying journal first
+# replayed 12 block(s)
+# FILESYSTEM CLEAN</pre>
+          <p>committed writes survive, uncommitted writes are discarded. never a half-written file.</p>
+        </div>
+      </details>
+
+      <details class="wiki-item">
+        <summary>…verify nothing is corrupted?</summary>
+        <div class="wiki-body">
+          <p>fsck — walks the tree, checks bitmap ↔ inode ↔ dirent consistency:</p>
+          <pre class="code-block">rage check disk.rage</pre>
+          <p>catches counter drift, orphan blocks, <code>..</code> parent corruption, and shared-block aliasing.</p>
+        </div>
+      </details>
+
+      <details class="wiki-item">
+        <summary>…read a file without mounting?</summary>
+        <div class="wiki-body">
+          <pre class="code-block">rage ls disk.rage /maps
+rage inspect disk.rage /maps/level1.edith</pre>
+          <p>offline tools — no mount, no WinFsp, no risk of anything writing while you look.</p>
+        </div>
+      </details>
+
+      <details class="wiki-item">
+        <summary>…get back an old version of a file?</summary>
+        <div class="wiki-body">
+          <pre class="code-block">rage history important.txt
+rage restore important.txt 0    # oldest
+rage diff important.txt 2       # what changed since v2</pre>
+          <p>restore snapshots your current state first — even restoring can't lose data.</p>
+        </div>
+      </details>
+
+      <details class="wiki-item">
+        <summary>…auto-backup while i work?</summary>
+        <div class="wiki-body">
+          <pre class="code-block">rage init        # once, in your project dir
+rage watch       # snapshots every change, ctrl-c to stop</pre>
+          <p>or <code>rage save</code> for a one-shot snapshot. <code>rage verify</code> proves every hash is intact.</p>
+        </div>
+      </details>
+
+      <details class="wiki-item">
+        <summary>…survive a power cut mid-write?</summary>
+        <div class="wiki-body">
+          <p>that's the whole point. write order is:</p>
+          <pre class="code-block">defer → journal + fsync → apply → mark CLEAN</pre>
+          <p>die anywhere in there and the journal either has the commit (replayed on mount) or doesn't (discarded). the crash test kills the process mid-transaction 11 ways and verifies it.</p>
+        </div>
+      </details>
+    </div>
+
+    <p class="wiki-more">more in the <a href="https://github.com/iluxz/RAGE/blob/Anger/README.md" target="_blank" rel="noopener">README</a> — or open an <a href="https://github.com/iluxz/RAGE/issues" target="_blank" rel="noopener">issue</a> if the wiki lies to you.</p>
+  </div>
+</section>
+
 <!-- ═══════════ CTA ═══════════ -->
 <section class="section cta">
   <div class="section-inner center">
-    <p class="mono-label">07&nbsp;/&nbsp;SOURCE</p>
+    <p class="mono-label">09&nbsp;/&nbsp;SOURCE</p>
     <h2>open source, always will be.</h2>
     <p class="section-lede">forking is allowed. contributions are welcome. the acronym is not affiliated with Rockstar's RAGE engine.</p>
     <div class="cta-row center">
