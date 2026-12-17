@@ -57,15 +57,24 @@ jobs:
         run: make -C kernel
       # split into small steps: a force-cancelled job keeps the logs of every
       # COMPLETED step, so whichever step hangs tells us where the deadlock is
-      - name: "t1: mkfs + insmod + losetup"
+      - name: "t1a: mkfs (cargo build + format)"
         run: |
           set -ex
           cargo build --release
           timeout -k 5 60 ./target/release/rage format /tmp/rage.img 64
+          echo "::notice::t1a OK"
+      - name: "t1b: insmod + dmesg (suspect A)"
+        run: |
+          set -ex
           sudo timeout -k 5 60 insmod kernel/ragefs.ko
           dmesg | tail -n 3 || true
+          echo "::notice::t1b OK"
+      - name: "t1c: losetup + mkdir (suspect B)"
+        run: |
+          set -ex
           sudo losetup -f --show /tmp/rage.img | tee /tmp/loopdev
           sudo mkdir -p /mnt/ragetest
+          echo "::notice::t1c OK"
       - name: "t2: mount (suspect #1)"
         run: |
           set -ex
