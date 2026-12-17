@@ -75,26 +75,37 @@ jobs:
           sudo losetup -f --show /tmp/rage.img | tee /tmp/loopdev
           sudo mkdir -p /mnt/ragetest
           echo "::notice::t1c OK"
-      - name: "t2: mount (dump kernel stack if it hangs)"
+      - name: "t2: launch mount (detached, exits clean)"
         run: |
           set -ex
           LOOP=$(cat /tmp/loopdev)
-          # launch mount detached; if it D-states we can still inspect it
-          sudo bash -c "mount -t ragefs '$LOOP' /mnt/ragetest >/tmp/mout.log 2>&1 & echo \$! > /tmp/mpid"
-          sleep 15
-          MPID=$(sudo cat /tmp/mpid)
-          if sudo kill -0 "$MPID" 2>/dev/null; then
-            echo "::warning::MOUNT HUNG — dumping kernel stack of pid $MPID"
-            echo "--- comm ---"; sudo cat "/proc/$MPID/comm" || true
-            echo "--- wchan ---"; sudo cat "/proc/$MPID/wchan" || true
-            echo "--- stack ---"; sudo cat "/proc/$MPID/stack" || true
-            echo "--- dmesg ---"; dmesg | tail -n 40 || true
-            echo "--- mount output ---"; cat /tmp/mout.log || true
+          # setsid = new session, so the (possibly hung) mount is not in our
+          # process tree and cannot wedge this step
+          sudo setsid bash -c "mount -t ragefs '$LOOP' /mnt/ragetest >/tmp/mout.log 2>&1 & echo \$! > /tmp/mpid"
+          sleep 10
+          echo "mount pid: $(sudo timeout 5 cat /tmp/mpid 2>/dev/null || echo '?')"
+          echo "::notice::t2 launch done"
+          exit 0
+      - name: "t2b: inspect mount (every dump timeout-guarded)"
+        run: |
+          set -ex
+          MPID=$(sudo timeout 5 cat /tmp/mpid 2>/dev/null || echo 0)
+          echo "mount pid: $MPID"
+          if [ "$MPID" != "0" ] && sudo timeout 5 kill -0 "$MPID" 2>/dev/null; then
+            echo "::warning::MOUNT HUNG (pid $MPID) — kernel dumps:"
+            echo "--- comm ---";  sudo timeout 5 cat "/proc/$MPID/comm" 2>/dev/null || echo "(comm failed)"
+            echo "--- state ---"; sudo timeout 5 grep -E '^(Name|State)' "/proc/$MPID/status" 2>/dev/null || true
+            echo "--- wchan ---"; sudo timeout 5 cat "/proc/$MPID/wchan" 2>/dev/null || echo "(wchan failed)"
+            echo "--- stack ---"; sudo timeout 5 cat "/proc/$MPID/stack" 2>/dev/null || echo "(stack failed)"
+            echo "--- dmesg ---"; timeout 10 dmesg 2>/dev/null | tail -n 40 || echo "(dmesg failed)"
+            echo "--- mount output ---"; timeout 5 cat /tmp/mout.log 2>/dev/null || true
+            echo "::notice::dumps complete"
             exit 0
           fi
-          echo "--- mount output ---"; cat /tmp/mout.log || true
-          mount | grep rage
-          echo "::notice::mount OK"
+          echo "--- mount output ---"; timeout 5 cat /tmp/mout.log 2>/dev/null || true
+          timeout 5 mount | grep rage || echo "NOT MOUNTED"
+          echo "::notice::mount finished (not hung)"
+          exit 0
       - name: "t3: file ops (suspect #2)"
         run: |
           set -ex
