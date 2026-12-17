@@ -79,9 +79,9 @@ jobs:
         run: |
           set -ex
           LOOP=$(cat /tmp/loopdev)
-          # setsid = new session, so the (possibly hung) mount is not in our
-          # process tree and cannot wedge this step
-          sudo setsid bash -c "mount -t ragefs '$LOOP' /mnt/ragetest >/tmp/mout.log 2>&1 & echo \$! > /tmp/mpid"
+          # setsid = new session; </dev/null = mount must NOT hold sudo's pty
+          # (use_pty waits for EOF on the pty — a hung mount holding it = wedged step)
+          sudo setsid bash -c "mount -t ragefs '$LOOP' </dev/null >/tmp/mout.log 2>&1 & echo \$! > /tmp/mpid"
           sleep 10
           echo "mount pid: $(sudo timeout 5 cat /tmp/mpid 2>/dev/null || echo '?')"
           echo "::notice::t2 launch done"
