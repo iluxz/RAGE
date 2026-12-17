@@ -86,7 +86,7 @@ jobs:
         run: |
           set -ex
           sudo timeout -k 5 60 insmod kernel/ragefs.ko
-          dmesg | tail -n 3 || true
+          sudo dmesg | tail -n 3 || true
           echo "::notice::t1b OK"
       - name: "t1c: losetup + mkdir (suspect B)"
         run: |
@@ -116,7 +116,7 @@ jobs:
           echo warm | tee /dev/null >/dev/null
           grep -q zzz /dev/null || true
           pgrep -x nosuchproc >/dev/null || true
-          dmesg >/dev/null
+          sudo dmesg >/dev/null
           tail -n1 /dev/null
           cat /dev/null
           sudo -n true
@@ -140,7 +140,7 @@ jobs:
           echo t | sudo tee /proc/sysrq-trigger >/dev/null || true
           sleep 2
           echo "--- dmesg after sysrq-t (all task stacks) ---"
-          dmesg | tail -n 4500
+          sudo dmesg | tail -n 4500
           if grep -q ragefs /proc/self/mountinfo; then
             echo "--- mout.log (mount completed) ---"
             cat /tmp/mout.log 2>/dev/null || true
@@ -156,8 +156,8 @@ jobs:
           # hung-task report is the backup stack; wait it out (D+40..50s)
           sleep 32
           echo "--- dmesg (hung-task backup) ---"
-          dmesg | tail -n 1500
-          dmesg | grep -A40 "blocked for more" | tail -n 120 || true
+          sudo dmesg | tail -n 1500
+          sudo dmesg | grep -A40 "blocked for more" | tail -n 120 || true
           if grep -q ragefs /proc/self/mountinfo; then
             echo "--- mout.log (mount completed late) ---"
             cat /tmp/mout.log 2>/dev/null || true
@@ -200,7 +200,7 @@ jobs:
             echo "t3 HUNG — dumping stacks (memory ops only)"
             echo t | sudo tee /proc/sysrq-trigger >/dev/null || true
             sleep 2
-            dmesg | tail -n 4500
+            sudo dmesg | tail -n 4500
             echo "::error::file ops hung"
             exit 1
           fi
@@ -229,7 +229,7 @@ jobs:
             echo "t4 HUNG — dumping stacks (memory ops only)"
             echo t | sudo tee /proc/sysrq-trigger >/dev/null || true
             sleep 2
-            dmesg | tail -n 4500
+            sudo dmesg | tail -n 4500
             echo "::error::umount/rmmod hung"
             exit 1
           fi
