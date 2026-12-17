@@ -73,8 +73,8 @@ jobs:
         run: sudo apt-get update -qq && sudo apt-get install -y "linux-headers-$(uname -r)"
       - name: Build module
         run: make -C kernel
-      # split into small steps: a force-cancelled job keeps the logs of every
-      # COMPLETED step, so whichever step hangs tells us where the deadlock is
+      # split into small steps: whichever step FAILS names the culprit.
+      # note: a CANCELLED job (timeout) loses ALL logs — see the t2 comment.
       - name: "t1a: mkfs (cargo build + format)"
         run: |
           set -ex
@@ -94,70 +94,145 @@ jobs:
           sudo losetup -f --show /tmp/rage.img | tee /tmp/loopdev
           sudo mkdir -p /mnt/ragetest
           echo "::notice::t1c OK"
-      - name: "t2a: arm stack-dump watchdog (systemd, independent)"
+      # IMPORTANT CI LESSON: a CANCELLED job (timeout-minutes hit) loses ALL of
+      # its logs — verified via the API, cancelled jobs 404 on /jobs/:id/logs.
+      # so every step below is built to EXIT (0 or 1), never to hang: the job
+      # must end by passing or FAILING so the logs survive and we can read them.
+      # the old t2c hung reading /proc/<d-state-pid>/{stack,wchan} and files —
+      # `timeout` can NOT kill a D-state child, so the step hung forever.
+      - name: "t2: tune hung-task printer + sysrq + pre-warm binaries"
         run: |
           set -ex
-          # independent process: sleeps, then dumps any hung mount's kernel
-          # stack to a file — survives whatever happens to the mount itself
-          sudo systemd-run --unit=ragefs-watchdog --collect /bin/bash -c 'sleep 15; { echo "=== watchdog fired ==="; for p in $(pgrep -x mount || true); do echo "--- mount pid $p ---"; cat /proc/$p/comm 2>/dev/null; cat /proc/$p/wchan 2>/dev/null; grep -E "^(Name|State)" /proc/$p/status 2>/dev/null; cat /proc/$p/stack 2>/dev/null; done; echo "=== dmesg ==="; dmesg 2>/dev/null | tail -40; } > /tmp/stackdump 2>&1'
-          echo "::notice::watchdog armed"
-          exit 0
+          # sysrq-t unwinds EVERY task's kernel stack into dmesg on demand —
+          # no reads of the hung task's /proc, no disk, memory only.
+          # hung_task report is the backup printer (fires D+40..50s).
+          sudo sysctl -w kernel.sysrq=1
+          sudo sysctl -w kernel.hung_task_timeout_secs=40
+          sudo sysctl -w kernel.hung_task_check_interval_secs=10
+          sudo sysctl -w kernel.hung_task_warnings=100
+          # pre-warm every binary the collect step execs so a later exec never
+          # has to read it off disk (disk reads are the other hang suspect)
+          sleep 0.1
+          echo warm | tee /dev/null >/dev/null
+          grep -q zzz /dev/null || true
+          pgrep -x nosuchproc >/dev/null || true
+          dmesg >/dev/null
+          tail -n1 /dev/null
+          cat /dev/null
+          sudo -n true
+          echo "::notice::t2 OK"
       - name: "t2b: launch mount (systemd spawns a shell, shell backgrounds mount)"
         run: |
           set -ex
           LOOP=$(cat /tmp/loopdev)
-          # systemd-run PROVED it returns while its command keeps running (t2a).
+          # systemd-run PROVED it returns while its command keeps running.
           # so: spawn a shell, shell backgrounds mount + writes pid, then waits.
           # we never wait on any of it — the unit is systemd's problem now.
           sudo systemd-run --unit=ragefs-mnt --collect /bin/bash -c "mount -t ragefs '$LOOP' /mnt/ragetest </dev/null >/tmp/mout.log 2>&1 & echo \$! > /tmp/mpid; wait"
           echo "::notice::mount launched"
           exit 0
-      - name: "t2c: collect watchdog dumps"
+      - name: "t2c: sysrq stack dump + verdict (must always exit)"
         run: |
           set -ex
-          sleep 25
-          echo "--- stackdump (from watchdog) ---"
-          timeout 10 cat /tmp/stackdump 2>/dev/null || echo "(no dump file)"
-          MPID=$(timeout 5 cat /tmp/mpid 2>/dev/null || echo 0)
-          MPID=${MPID:-0}
-          echo "mount pid: $MPID"
-          if [ "$MPID" != "0" ] && sudo timeout 5 kill -0 "$MPID" 2>/dev/null; then
-            echo "--- direct stack ---"
-            sudo timeout 5 cat "/proc/$MPID/comm" 2>/dev/null || true
-            sudo timeout 5 cat "/proc/$MPID/wchan" 2>/dev/null || true
-            sudo timeout 5 cat "/proc/$MPID/stack" 2>/dev/null || true
+          sleep 20
+          # capture the stack FIRST: only memory ops (sleep/sudo/tee/dmesg).
+          # no /proc reads of the hung pid, no file reads on the stuck path.
+          echo t | sudo tee /proc/sysrq-trigger >/dev/null || true
+          sleep 2
+          echo "--- dmesg after sysrq-t (all task stacks) ---"
+          dmesg | tail -n 4500
+          if grep -q ragefs /proc/self/mountinfo; then
+            echo "--- mout.log (mount completed) ---"
+            cat /tmp/mout.log 2>/dev/null || true
+            echo "::notice::t2c OK — mount completed"
+            exit 0
           fi
-          echo "--- unit state ---"
-          sudo timeout 5 systemctl is-active ragefs-mnt 2>/dev/null || true
-          echo "--- journal ---"
-          sudo timeout 10 journalctl -u ragefs-mnt -n 30 --no-pager 2>/dev/null || true
-          echo "--- mount output ---"
-          timeout 5 cat /tmp/mout.log 2>/dev/null || true
-          echo "--- mount check ---"
-          timeout 5 mount | grep rage || echo "NOT MOUNTED"
-          echo "::notice::collect done"
-          exit 0
-      - name: "t3: file ops (suspect #2)"
+          if pgrep -x mount >/dev/null; then
+            echo "mount process still ALIVE after 22s (stuck) — skipping disk reads"
+          else
+            echo "--- mout.log (mount exited) ---"
+            cat /tmp/mout.log 2>/dev/null || true
+          fi
+          # hung-task report is the backup stack; wait it out (D+40..50s)
+          sleep 32
+          echo "--- dmesg (hung-task backup) ---"
+          dmesg | tail -n 1500
+          dmesg | grep -A40 "blocked for more" | tail -n 120 || true
+          if grep -q ragefs /proc/self/mountinfo; then
+            echo "--- mout.log (mount completed late) ---"
+            cat /tmp/mout.log 2>/dev/null || true
+            echo "::notice::t2c OK — mount completed late"
+            exit 0
+          fi
+          echo "::error::mount did not complete — see stacks above"
+          exit 1
+      - name: "t3: file ops (suspect #2) — bg-guarded, always exits"
         run: |
           set -ex
-          echo "hello from the kernel module" | sudo timeout -k 5 30 tee /mnt/ragetest/hello.txt
-          grep -q "hello from the kernel module" /mnt/ragetest/hello.txt
-          sudo timeout -k 5 30 mkdir /mnt/ragetest/sub
-          echo "nested" | sudo timeout -k 5 30 tee /mnt/ragetest/sub/nested.txt
-          test -f /mnt/ragetest/sub/nested.txt
-          timeout -k 5 30 mv /mnt/ragetest/hello.txt /mnt/ragetest/renamed.txt
-          test -f /mnt/ragetest/renamed.txt
-          timeout -k 5 30 rm /mnt/ragetest/renamed.txt
-          timeout -k 5 30 rm /mnt/ragetest/sub/nested.txt
-          timeout -k 5 30 rmdir /mnt/ragetest/sub
-          ls -la /mnt/ragetest
+          grep -q ragefs /proc/self/mountinfo || { echo "::error::not mounted"; exit 1; }
+          # root dir is root:root 755 (rust mkfs) — mutating ops need sudo.
+          # run the ops in a background subshell (stdout to file) so a D-stuck
+          # op can never hang THIS step: we just sleep, check, and decide.
+          (
+            set -ex
+            echo "hello from the kernel module" | sudo timeout -k 5 30 tee /mnt/ragetest/hello.txt
+            grep -q "hello from the kernel module" /mnt/ragetest/hello.txt
+            sudo timeout -k 5 30 mkdir /mnt/ragetest/sub
+            echo "nested" | sudo timeout -k 5 30 tee /mnt/ragetest/sub/nested.txt
+            test -f /mnt/ragetest/sub/nested.txt
+            sudo timeout -k 5 30 mv /mnt/ragetest/hello.txt /mnt/ragetest/renamed.txt
+            test -f /mnt/ragetest/renamed.txt
+            sudo timeout -k 5 30 rm /mnt/ragetest/renamed.txt
+            sudo timeout -k 5 30 rm /mnt/ragetest/sub/nested.txt
+            sudo timeout -k 5 30 rmdir /mnt/ragetest/sub
+            ls -la /mnt/ragetest
+          ) > /tmp/t3.out 2>&1 </dev/null &
+          BGPID=$!
+          # poll with bash builtins only (no execs) — exits as soon as done,
+          # gives up after 45s and treats it as a hang
+          i=0
+          while [ $i -lt 45 ]; do
+            kill -0 "$BGPID" 2>/dev/null || break
+            sleep 1
+            i=$((i + 1))
+          done
+          if kill -0 "$BGPID" 2>/dev/null; then
+            echo "t3 HUNG — dumping stacks (memory ops only)"
+            echo t | sudo tee /proc/sysrq-trigger >/dev/null || true
+            sleep 2
+            dmesg | tail -n 4500
+            echo "::error::file ops hung"
+            exit 1
+          fi
+          cat /tmp/t3.out
+          wait "$BGPID"
           echo "::notice::file ops OK"
-      - name: "t4: umount + rmmod + rust fsck (suspect #3)"
+      - name: "t4: umount + rmmod + rust fsck (suspect #3) — bg-guarded"
         run: |
           set -ex
-          sudo timeout -k 5 60 umount /mnt/ragetest
-          LOOP=$(cat /tmp/loopdev)
-          sudo timeout -k 5 30 losetup -d "$LOOP"
-          sudo timeout -k 5 60 rmmod ragefs || true
-          ./target/release/rage check /tmp/rage.img
-          echo "kernel module round-trip OK"
+          (
+            set -ex
+            sudo timeout -k 5 60 umount /mnt/ragetest
+            LOOP=$(cat /tmp/loopdev)
+            sudo timeout -k 5 30 losetup -d "$LOOP"
+            sudo timeout -k 5 60 rmmod ragefs || true
+            ./target/release/rage check /tmp/rage.img
+          ) > /tmp/t4.out 2>&1 </dev/null &
+          BGPID=$!
+          i=0
+          while [ $i -lt 40 ]; do
+            kill -0 "$BGPID" 2>/dev/null || break
+            sleep 1
+            i=$((i + 1))
+          done
+          if kill -0 "$BGPID" 2>/dev/null; then
+            echo "t4 HUNG — dumping stacks (memory ops only)"
+            echo t | sudo tee /proc/sysrq-trigger >/dev/null || true
+            sleep 2
+            dmesg | tail -n 4500
+            echo "::error::umount/rmmod hung"
+            exit 1
+          fi
+          cat /tmp/t4.out
+          wait "$BGPID"
+          echo "::notice::kernel module round-trip OK"
