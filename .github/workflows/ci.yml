@@ -60,7 +60,8 @@ jobs:
       - name: "t1a: mkfs (cargo build + format)"
         run: |
           set -ex
-          cargo build --release
+          # bound cargo: it has stalled on the network before (no native timeout)
+          CARGO_HTTP_TIMEOUT=30 CARGO_NET_RETRY=10 timeout -k 10 300 cargo build --release
           timeout -k 5 60 ./target/release/rage format /tmp/rage.img 64
           echo "::notice::t1a OK"
       - name: "t1b: insmod + dmesg (suspect A)"
