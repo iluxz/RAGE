@@ -76,37 +76,42 @@ jobs:
           sudo losetup -f --show /tmp/rage.img | tee /tmp/loopdev
           sudo mkdir -p /mnt/ragetest
           echo "::notice::t1c OK"
-      - name: "t2: launch mount via systemd-run (nothing bg in our shell)"
+      - name: "t2a: arm stack-dump watchdog (systemd, independent)"
+        run: |
+          set -ex
+          # independent process: sleeps, then dumps any hung mount's kernel
+          # stack to a file — survives whatever happens to the mount itself
+          sudo systemd-run --unit=ragefs-watchdog --collect /bin/bash -c 'sleep 15; { echo "=== watchdog fired ==="; for p in $(pgrep -x mount || true); do echo "--- mount pid $p ---"; cat /proc/$p/comm 2>/dev/null; cat /proc/$p/wchan 2>/dev/null; grep -E "^(Name|State)" /proc/$p/status 2>/dev/null; cat /proc/$p/stack 2>/dev/null; done; echo "=== dmesg ==="; dmesg 2>/dev/null | tail -40; } > /tmp/stackdump 2>&1'
+          echo "::notice::watchdog armed"
+          exit 0
+      - name: "t2b: launch mount (systemd)"
         run: |
           set -ex
           LOOP=$(cat /tmp/loopdev)
-          # systemd queues the mount as a transient unit and returns at once:
-          # no background job, no pty holder, no process tree for us to wait on
           sudo systemd-run --unit=ragefs-mnt --collect /bin/mount -t ragefs "$LOOP" /mnt/ragetest
-          sleep 8
-          echo "mount pid: $(sudo systemctl show -p MainPID --value ragefs-mnt 2>/dev/null || echo '?')"
-          echo "::notice::t2 launch done"
+          echo "::notice::mount launched"
           exit 0
-      - name: "t2b: inspect mount (every dump timeout-guarded)"
+      - name: "t2c: collect watchdog dumps"
         run: |
           set -ex
+          sleep 25
+          echo "--- stackdump (from watchdog) ---"
+          timeout 10 cat /tmp/stackdump 2>/dev/null || echo "(no dump file)"
+          echo "--- unit state ---"
+          sudo timeout 5 systemctl is-active ragefs-mnt 2>/dev/null || true
           MPID=$(sudo timeout 5 systemctl show -p MainPID --value ragefs-mnt 2>/dev/null || echo 0)
           MPID=${MPID:-0}
           echo "mount pid: $MPID"
-          if [ "$MPID" != "0" ] && [ "$MPID" != "" ] && sudo timeout 5 kill -0 "$MPID" 2>/dev/null; then
-            echo "::warning::MOUNT HUNG (pid $MPID) - kernel dumps:"
-            echo "--- comm ---";  sudo timeout 5 cat "/proc/$MPID/comm" 2>/dev/null || echo "(comm failed)"
-            echo "--- state ---"; sudo timeout 5 grep -E '^(Name|State)' "/proc/$MPID/status" 2>/dev/null || true
-            echo "--- wchan ---"; sudo timeout 5 cat "/proc/$MPID/wchan" 2>/dev/null || echo "(wchan failed)"
-            echo "--- stack ---"; sudo timeout 5 cat "/proc/$MPID/stack" 2>/dev/null || echo "(stack failed)"
-            echo "--- dmesg ---"; timeout 10 dmesg 2>/dev/null | tail -n 40 || echo "(dmesg failed)"
-            echo "--- journal ---"; sudo timeout 10 journalctl -u ragefs-mnt -n 30 --no-pager 2>/dev/null || true
-            echo "::notice::dumps complete"
-            exit 0
+          if [ "$MPID" != "0" ] && sudo timeout 5 kill -0 "$MPID" 2>/dev/null; then
+            echo "--- direct stack ---"
+            sudo timeout 5 cat "/proc/$MPID/stack" 2>/dev/null || true
+            sudo timeout 5 cat "/proc/$MPID/wchan" 2>/dev/null || true
           fi
-          echo "--- journal ---"; sudo timeout 10 journalctl -u ragefs-mnt -n 30 --no-pager 2>/dev/null || true
+          echo "--- journal ---"
+          sudo timeout 10 journalctl -u ragefs-mnt -n 30 --no-pager 2>/dev/null || true
+          echo "--- mount check ---"
           timeout 5 mount | grep rage || echo "NOT MOUNTED"
-          echo "::notice::mount finished (not hung)"
+          echo "::notice::collect done"
           exit 0
       - name: "t3: file ops (suspect #2)"
         run: |
