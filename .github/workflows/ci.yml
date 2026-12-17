@@ -55,5 +55,45 @@ jobs:
         run: sudo apt-get update -qq && sudo apt-get install -y "linux-headers-$(uname -r)"
       - name: Build module
         run: make -C kernel
-      - name: Mount test — rust mkfs, kernel mounts, rust fscks
-        run: bash kernel/ci-test.sh
+      # split into small steps: a force-cancelled job keeps the logs of every
+      # COMPLETED step, so whichever step hangs tells us where the deadlock is
+      - name: "t1: mkfs + insmod + losetup"
+        run: |
+          set -ex
+          cargo build --release
+          timeout -k 5 60 ./target/release/rage format /tmp/rage.img 64
+          sudo timeout -k 5 60 insmod kernel/ragefs.ko
+          dmesg | tail -n 3 || true
+          sudo losetup -f --show /tmp/rage.img | tee /tmp/loopdev
+          sudo mkdir -p /mnt/ragetest
+      - name: "t2: mount (suspect #1)"
+        run: |
+          set -ex
+          LOOP=$(cat /tmp/loopdev)
+          sudo timeout -k 5 60 mount -t ragefs "$LOOP" /mnt/ragetest
+          mount | grep rage
+          echo "::notice::mount OK"
+      - name: "t3: file ops (suspect #2)"
+        run: |
+          set -ex
+          echo "hello from the kernel module" | sudo timeout -k 5 30 tee /mnt/ragetest/hello.txt
+          grep -q "hello from the kernel module" /mnt/ragetest/hello.txt
+          sudo timeout -k 5 30 mkdir /mnt/ragetest/sub
+          echo "nested" | sudo timeout -k 5 30 tee /mnt/ragetest/sub/nested.txt
+          test -f /mnt/ragetest/sub/nested.txt
+          timeout -k 5 30 mv /mnt/ragetest/hello.txt /mnt/ragetest/renamed.txt
+          test -f /mnt/ragetest/renamed.txt
+          timeout -k 5 30 rm /mnt/ragetest/renamed.txt
+          timeout -k 5 30 rm /mnt/ragetest/sub/nested.txt
+          timeout -k 5 30 rmdir /mnt/ragetest/sub
+          ls -la /mnt/ragetest
+          echo "::notice::file ops OK"
+      - name: "t4: umount + rmmod + rust fsck (suspect #3)"
+        run: |
+          set -ex
+          sudo timeout -k 5 60 umount /mnt/ragetest
+          LOOP=$(cat /tmp/loopdev)
+          sudo timeout -k 5 30 losetup -d "$LOOP"
+          sudo timeout -k 5 60 rmmod ragefs || true
+          ./target/release/rage check /tmp/rage.img
+          echo "kernel module round-trip OK"
