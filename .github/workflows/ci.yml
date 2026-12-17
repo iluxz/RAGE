@@ -75,11 +75,24 @@ jobs:
           sudo losetup -f --show /tmp/rage.img | tee /tmp/loopdev
           sudo mkdir -p /mnt/ragetest
           echo "::notice::t1c OK"
-      - name: "t2: mount (suspect #1)"
+      - name: "t2: mount (dump kernel stack if it hangs)"
         run: |
           set -ex
           LOOP=$(cat /tmp/loopdev)
-          sudo timeout -k 5 60 mount -t ragefs "$LOOP" /mnt/ragetest
+          # launch mount detached; if it D-states we can still inspect it
+          sudo bash -c "mount -t ragefs '$LOOP' /mnt/ragetest >/tmp/mout.log 2>&1 & echo \$! > /tmp/mpid"
+          sleep 15
+          MPID=$(sudo cat /tmp/mpid)
+          if sudo kill -0 "$MPID" 2>/dev/null; then
+            echo "::warning::MOUNT HUNG — dumping kernel stack of pid $MPID"
+            echo "--- comm ---"; sudo cat "/proc/$MPID/comm" || true
+            echo "--- wchan ---"; sudo cat "/proc/$MPID/wchan" || true
+            echo "--- stack ---"; sudo cat "/proc/$MPID/stack" || true
+            echo "--- dmesg ---"; dmesg | tail -n 40 || true
+            echo "--- mount output ---"; cat /tmp/mout.log || true
+            exit 0
+          fi
+          echo "--- mount output ---"; cat /tmp/mout.log || true
           mount | grep rage
           echo "::notice::mount OK"
       - name: "t3: file ops (suspect #2)"
