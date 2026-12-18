@@ -137,6 +137,39 @@ jobs:
           # the ${{ github.token }} expression (an empty $GITHUB_TOKEN made
           # every stage0-2 POST401 silently in run 50197496738).
           set +x
+          # busy-grabber: NO SLEEPS anywhere — when the mount wedges the
+          # machine the timer wheel dies first (every sleep-based probe in
+          # runs 47bc9ec/cd04b9f froze mid-sleep, no curl was ever attempted
+          # post-freeze). a pure for-loop + curl can still post if only
+          # timers die. it tails dmesg for the fill_super breadcrumbs (the
+          # last line printed before silence = the deadlock site) and grabs
+          # /proc/<mount>/stack the instant the mount pid exists.
+          sudo systemd-run --no-block --unit=ragefs-grabber --collect \
+            --setenv=GHT="${{ github.token }}" --setenv=RUNID="$GITHUB_RUN_ID" \
+            /bin/bash -c '
+              NL=$(printf "\nx"); NL=${NL%x}
+              LAST=""
+              for ((i = 0; i < 400; i++)); do
+                MP=""
+                for d in /proc/[0-9]*; do
+                  if read -r c < "$d/comm" 2>/dev/null; then if [ "$c" = "mount" ]; then MP=${d##*/}; break; fi; fi
+                done
+                D=""
+                if [ -n "$MP" ]; then
+                  SK=$(cat "/proc/$MP/stack" 2>/dev/null | tr -cd "\11\12\15\40-\176")
+                  WK=$(cat "/proc/$MP/wchan" 2>/dev/null)
+                  D="STACK pid $MP wchan $WK$NL$SK"
+                fi
+                RB=$(dmesg | grep -a "ragefs:" | tail -n 15 | tr -cd "\11\12\15\40-\176")
+                C="$D$NL$RB"
+                if { [ -n "$D" ] || [ -n "$RB" ]; } && [ "$C" != "$LAST" ]; then
+                  LAST="$C"
+                  if jq -n --arg t "ci stack dump grab$i: run $RUNID" --arg b "$C" "{title:\$t, body:\$b}" | curl --max-time 3 -sS -X POST -H "Authorization: token $GHT" -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" --data-binary @- "https://api.github.com/repos/iluxz/RAGE/issues"; then
+                    if [ -n "$MP" ]; then break; fi
+                  fi
+                fi
+              done
+            '
           sudo systemd-run --no-block --unit=ragefs-watchdog --collect \
             --setenv=GHT="${{ github.token }}" --setenv=RUNID="$GITHUB_RUN_ID" \
             /bin/bash -c '
@@ -211,29 +244,6 @@ jobs:
           BGPID=$!
           set +x
           jq -n --arg t "ci stack dump t2b: run $GITHUB_RUN_ID" --arg b "t2b heartbeat1: bg launched, fg entering poll loop" "{title:\$t, body:\$b}" | curl --max-time 5 -sS -X POST -H "Authorization: token ${{ github.token }}" -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" --data-binary @- "https://api.github.com/repos/iluxz/RAGE/issues" >/dev/null 2>&1
-          # RACE THE FREEZE: the machine wedges ~1s after the mount process
-          # appears (heartbeat2/watchdog posts never land once it does).
-          # grab /proc/<mount>/stack in a tight loop and POST it — every
-          # curl bounded so a dead network fails fast instead of hanging.
-          NL=$(printf "\nx"); NL=${NL%x}
-          G=0
-          while [ $G -lt 60 ]; do
-            MP=""
-            for d in /proc/[0-9]*; do
-              if read -r c < "$d/comm" 2>/dev/null; then if [ "$c" = "mount" ]; then MP=${d##*/}; break; fi; fi
-            done
-            if [ -n "$MP" ]; then
-              SK=$(cat "/proc/$MP/stack" 2>/dev/null | tr -cd "\11\12\15\40-\176")
-              WK=$(cat "/proc/$MP/wchan" 2>/dev/null)
-              if [ -n "$SK" ]; then
-                if jq -n --arg t "ci stack dump grab: run $GITHUB_RUN_ID" --arg b "mount pid $MP wchan $WK stack:$NL$SK" "{title:\$t, body:\$b}" | curl --max-time 5 -sS -X POST -H "Authorization: token ${{ github.token }}" -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" --data-binary @- "https://api.github.com/repos/iluxz/RAGE/issues"; then
-                  break
-                fi
-              fi
-            fi
-            sleep 0.05
-            G=$((G + 1))
-          done
           set -x
           i=0
           while [ $i -lt 20 ]; do
