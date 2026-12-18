@@ -60,6 +60,9 @@ jobs:
   kernel:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write   # the watchdog posts stack dumps to an issue (runner bypass)
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -120,6 +123,30 @@ jobs:
           tail -n1 /dev/null
           cat /dev/null
           sudo -n true
+          jq --version >/dev/null
+          curl --version >/dev/null
+          head -c 1 /dev/null
+          # arm the runner-bypass reporter: a systemd unit (root, no runner,
+          # no disk after this point) sysrq-dumps all task stacks and POSTs
+          # them to a GitHub issue if the mount is still running at +25s.
+          # the runner has wedged after mount-launch in 3 straight runs — this
+          # is the only channel that survives that.
+          set +x
+          sudo systemd-run --no-block --unit=ragefs-watchdog --collect \
+            --setenv=GHT="$GITHUB_TOKEN" --setenv=RUNID="$GITHUB_RUN_ID" \
+            /bin/bash -c '
+              sleep 25
+              pgrep -x mount >/dev/null || exit 0
+              echo t > /proc/sysrq-trigger
+              sleep 35
+              BODY=$( { echo "=== ragefs mount stuck — run $RUNID ==="; dmesg | grep -A60 -E "task:(mount|sudo|systemd-run) " | head -c 40000; echo; echo "=== hung-task reports ==="; dmesg | grep -A40 "blocked for more" | head -c 12000; echo; echo "=== dmesg tail ==="; dmesg | tail -n 40; } 2>&1 )
+              jq -n --arg t "ci stack dump: ragefs mount stuck (run $RUNID)" --arg b "$BODY" "{title:\$t, body:\$b}" \
+                | curl -sS -X POST -H "Authorization: token $GHT" -H "Accept: application/vnd.github+json" \
+                    -H "Content-Type: application/json" --data-binary @- \
+                    "https://api.github.com/repos/iluxz/RAGE/issues" \
+                    -w "watchdog: issue api http %{http_code}\n"
+            '
+          set -x
           echo "::notice::t2 OK"
       - name: "t2b: launch mount (bg-guarded, never hangs the step)"
         run: |
