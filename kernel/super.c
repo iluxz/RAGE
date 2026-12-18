@@ -201,25 +201,11 @@ static int rage_fill_super(struct super_block *sb, struct fs_context *fc)
 	}
 	pr_info("ragefs: fill root dentry done\n");
 
-	/* mount bookkeeping, journaled like everything else */
-	mutex_lock(&sbi->lock);
-	pr_info("ragefs: fill bookkeeping txn start\n");
-	{
-		struct rage_txn tx;
-
-		if (rage_txn_begin(&tx, sbi) == 0) {
-			sbi->raw.mount_count =
-				cpu_to_le32(le32_to_cpu(sbi->raw.mount_count) + 1);
-			sbi->raw.last_mount = cpu_to_le64(ktime_get_real_seconds());
-			rage_write_super_blk(&tx, sbi);
-			pr_info("ragefs: fill bookkeeping commit\n");
-			rage_txn_commit(&tx);
-			pr_info("ragefs: fill bookkeeping committed\n");
-		} else {
-			rage_txn_abort(&tx);
-		}
-	}
-	mutex_unlock(&sbi->lock);
+	/* BISECTION STEP 1 (2026-12-18): bookkeeping txn removed. if the machine
+	 * stops freezing, the deadlock lives in here (txn_begin → super write →
+	 * 4x sync_blockdev under sbi->lock during fill_super). mount_count/last_
+	 * mount are cosmetic stats — losing them costs nothing. */
+	pr_info("ragefs: fill bookkeeping SKIPPED (bisection step 1)\n");
 	pr_info("ragefs: fill done\n");
 
 	pr_info("ragefs: mounted, %llu blocks (%llu free), %u inodes\n",
@@ -236,6 +222,7 @@ out_sbi:
 
 static int rage_get_tree(struct fs_context *fc)
 {
+	pr_info("ragefs: get_tree entry\n");
 	return get_tree_bdev(fc, rage_fill_super);
 }
 
