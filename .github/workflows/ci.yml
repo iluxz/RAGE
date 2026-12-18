@@ -143,9 +143,30 @@ jobs:
               NL2=$(printf "\n\nx"); NL2=${NL2%x}
               san() { tr -cd "\11\12\15\40-\176"; }
               post() {
-                jq -n --arg t "$1" --arg b "$2" "{title:\$t, body:\$b}" | curl -sS -X POST -H "Authorization: token $GHT" -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" --data-binary @- "https://api.github.com/repos/iluxz/RAGE/issues"
+                jq -n --arg t "$1" --arg b "$2" "{title:\$t, body:\$b}" | curl --max-time 5 -sS -X POST -H "Authorization: token $GHT" -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" --data-binary @- "https://api.github.com/repos/iluxz/RAGE/issues"
               }
               post "ci stack dump s0: ragefs run $RUNID" "t=0 arm"
+              # RACE THE FREEZE (same as t2b): grab the mount stack the
+              # instant the mount process exists, before the machine wedges
+              NL=$(printf "\nx"); NL=${NL%x}
+              G=0
+              while [ $G -lt 60 ]; do
+                MP=""
+                for d in /proc/[0-9]*; do
+                  if read -r c < "$d/comm" 2>/dev/null; then if [ "$c" = "mount" ]; then MP=${d##*/}; break; fi; fi
+                done
+                if [ -n "$MP" ]; then
+                  SK=$(cat "/proc/$MP/stack" 2>/dev/null | tr -cd "\11\12\15\40-\176")
+                  WK=$(cat "/proc/$MP/wchan" 2>/dev/null)
+                  if [ -n "$SK" ]; then
+                    if post "ci stack dump wgrab: run $RUNID" "mount pid $MP wchan $WK stack:$NL$SK"; then
+                      break
+                    fi
+                  fi
+                fi
+                sleep 0.05
+                G=$((G + 1))
+              done
               sleep 3
               post "ci stack dump s0b: ragefs run $RUNID" "t=3 alive"
               sleep 5
@@ -189,7 +210,30 @@ jobs:
           ) > /tmp/sr.out 2>&1 </dev/null &
           BGPID=$!
           set +x
-          jq -n --arg t "ci stack dump t2b: run $GITHUB_RUN_ID" --arg b "t2b heartbeat1: bg launched, fg entering poll loop" "{title:\$t, body:\$b}" | curl -sS -X POST -H "Authorization: token ${{ github.token }}" -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" --data-binary @- "https://api.github.com/repos/iluxz/RAGE/issues" >/dev/null 2>&1
+          jq -n --arg t "ci stack dump t2b: run $GITHUB_RUN_ID" --arg b "t2b heartbeat1: bg launched, fg entering poll loop" "{title:\$t, body:\$b}" | curl --max-time 5 -sS -X POST -H "Authorization: token ${{ github.token }}" -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" --data-binary @- "https://api.github.com/repos/iluxz/RAGE/issues" >/dev/null 2>&1
+          # RACE THE FREEZE: the machine wedges ~1s after the mount process
+          # appears (heartbeat2/watchdog posts never land once it does).
+          # grab /proc/<mount>/stack in a tight loop and POST it — every
+          # curl bounded so a dead network fails fast instead of hanging.
+          NL=$(printf "\nx"); NL=${NL%x}
+          G=0
+          while [ $G -lt 60 ]; do
+            MP=""
+            for d in /proc/[0-9]*; do
+              if read -r c < "$d/comm" 2>/dev/null; then if [ "$c" = "mount" ]; then MP=${d##*/}; break; fi; fi
+            done
+            if [ -n "$MP" ]; then
+              SK=$(cat "/proc/$MP/stack" 2>/dev/null | tr -cd "\11\12\15\40-\176")
+              WK=$(cat "/proc/$MP/wchan" 2>/dev/null)
+              if [ -n "$SK" ]; then
+                if jq -n --arg t "ci stack dump grab: run $GITHUB_RUN_ID" --arg b "mount pid $MP wchan $WK stack:$NL$SK" "{title:\$t, body:\$b}" | curl --max-time 5 -sS -X POST -H "Authorization: token ${{ github.token }}" -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" --data-binary @- "https://api.github.com/repos/iluxz/RAGE/issues"; then
+                  break
+                fi
+              fi
+            fi
+            sleep 0.05
+            G=$((G + 1))
+          done
           set -x
           i=0
           while [ $i -lt 20 ]; do
@@ -210,7 +254,7 @@ jobs:
             cat /tmp/sr.out
           fi
           set +x
-          jq -n --arg t "ci stack dump t2b: run $GITHUB_RUN_ID" --arg b "t2b heartbeat2: fg poll done, about to exit 0" "{title:\$t, body:\$b}" | curl -sS -X POST -H "Authorization: token ${{ github.token }}" -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" --data-binary @- "https://api.github.com/repos/iluxz/RAGE/issues" >/dev/null 2>&1
+          jq -n --arg t "ci stack dump t2b: run $GITHUB_RUN_ID" --arg b "t2b heartbeat2: fg poll done, about to exit 0" "{title:\$t, body:\$b}" | curl --max-time 5 -sS -X POST -H "Authorization: token ${{ github.token }}" -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" --data-binary @- "https://api.github.com/repos/iluxz/RAGE/issues" >/dev/null 2>&1
           set -x
           echo "::notice::mount launched"
           exit 0
