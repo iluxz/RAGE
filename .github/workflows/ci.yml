@@ -119,6 +119,7 @@ jobs:
           echo warm | tee /dev/null >/dev/null
           grep -q zzz /dev/null || true
           pgrep -x nosuchproc >/dev/null || true
+          pkill -x nosuchproc || true
           sudo dmesg >/dev/null
           tail -n1 /dev/null
           cat /dev/null
@@ -131,9 +132,12 @@ jobs:
           # task stacks and POSTs them to a GitHub issue — no gate, always
           # posts. the runner has wedged after mount-launch in 4 straight runs;
           # this is the only channel that survives that.
+          # NOTE: GITHUB_TOKEN is a secret, NOT a default env var — must use
+          # the ${{ github.token }} expression (an empty $GITHUB_TOKEN made
+          # every stage0-2 POST401 silently in run 50197496738).
           set +x
           sudo systemd-run --no-block --unit=ragefs-watchdog --collect \
-            --setenv=GHT="$GITHUB_TOKEN" --setenv=RUNID="$GITHUB_RUN_ID" \
+            --setenv=GHT="${{ github.token }}" --setenv=RUNID="$GITHUB_RUN_ID" \
             /bin/bash -c '
               NL2=$(printf "\n\nx"); NL2=${NL2%x}
               BODY0="watchdog alive — run $RUNID (stage0: posted at arm time, before mount launch — proves the post path)"
@@ -162,6 +166,12 @@ jobs:
                 jq -n --arg b "$FULL" "{body:\$b}" | curl -sS -X PATCH -H "Authorization: token $GHT" -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" --data-binary @- "https://api.github.com/repos/iluxz/RAGE/issues/$NUM" >/dev/null 2>&1
               else
                 jq -n --arg t "ci stack dump stage2: ragefs run $RUNID" --arg b "$S2" "{title:\$t, body:\$b}" | curl -sS -X POST -H "Authorization: token $GHT" -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" --data-binary @- "https://api.github.com/repos/iluxz/RAGE/issues" >/dev/null 2>&1
+              fi
+              # last resort: if the mount is still stuck, kill the runner step
+              # shell so the job FAILS (not hangs) — a failed job keeps its
+              # logs, a cancelled one loses everything.
+              if pgrep -x mount >/dev/null; then
+                pkill -9 -f "bash -e /home/runner/work/_t[e]mp" 2>/dev/null
               fi
             '
           set -x
