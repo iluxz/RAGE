@@ -17,6 +17,7 @@
  */
 #include <linux/slab.h>
 #include <linux/kernel.h>
+#include <linux/delay.h>	/* msleep: BISECTION4 staging */
 
 #include "rage.h"
 
@@ -247,6 +248,9 @@ static int txn_commit_batch(struct rage_txn *tx, __u32 from, __u32 count)
 	__u32 slots = le32_to_cpu(jh.slots);
 	__u32 i;
 
+	pr_info("ragefs: txn batch entry\n");
+	msleep(300); /* BISECTION4: stage for grabber */
+
 	/* journal must be on disk before anything real changes */
 	for (i = 0; i < count; i++) {
 		__u64 hb, db;
@@ -268,6 +272,10 @@ static int txn_commit_batch(struct rage_txn *tx, __u32 from, __u32 count)
 		set_buffer_uptodate(bh);
 		mark_buffer_dirty(bh);
 		brelse(bh);
+		if (i == 0) {
+			pr_info("ragefs: txn slot0 hdr written\n");
+			msleep(300); /* BISECTION4: stage for grabber */
+		}
 
 		bh = sb_getblk(sb, db);
 		if (!bh)
@@ -280,6 +288,7 @@ static int txn_commit_batch(struct rage_txn *tx, __u32 from, __u32 count)
 		jh.head = cpu_to_le32(le32_to_cpu(jh.head) + 1);
 	}
 	pr_info("ragefs: txn sync records\n");
+	msleep(300); /* BISECTION4: stage for grabber */
 	/* BISECTION2: sync stripped (records durable) */
 
 	/* commit record */
@@ -303,8 +312,11 @@ static int txn_commit_batch(struct rage_txn *tx, __u32 from, __u32 count)
 		brelse(bh);
 		jh.head = cpu_to_le32(le32_to_cpu(jh.head) + 1);
 	}
+	pr_info("ragefs: txn commit rec written\n");
+	msleep(300); /* BISECTION4: stage for grabber */
 	jh_write(sbi, &jh);
 	pr_info("ragefs: txn sync commit\n");
+	msleep(300); /* BISECTION4: stage for grabber */
 	/* BISECTION2: sync stripped (point of no return) */
 
 	/* apply */
@@ -319,6 +331,7 @@ static int txn_commit_batch(struct rage_txn *tx, __u32 from, __u32 count)
 		brelse(bh);
 	}
 	pr_info("ragefs: txn sync apply\n");
+	msleep(300); /* BISECTION4: stage for grabber */
 	/* BISECTION2: apply-flush stripped */
 
 	tx->jh = jh;
@@ -363,11 +376,14 @@ int rage_txn_commit(struct rage_txn *tx)
 	sbi->raw.state = cpu_to_le32(RAGE_STATE_CLEAN);
 	rage_write_super_blk(NULL, sbi);
 	pr_info("ragefs: txn sync reset\n");
+	msleep(300); /* BISECTION4: stage for grabber */
 	/* BISECTION2: final reset sync stripped */
 
 	kvfree(tx->rec);
 	tx->rec = NULL;
 	tx->sbi = NULL;
+	pr_info("ragefs: txn commit done\n");
+	msleep(300); /* BISECTION4: stage for grabber */
 	return ret;
 }
 
