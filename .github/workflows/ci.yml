@@ -121,14 +121,38 @@ jobs:
           cat /dev/null
           sudo -n true
           echo "::notice::t2 OK"
-      - name: "t2b: launch mount (systemd spawns a shell, shell backgrounds mount)"
+      - name: "t2b: launch mount (bg-guarded, never hangs the step)"
         run: |
           set -ex
-          LOOP=$(cat /tmp/loopdev)
-          # systemd-run PROVED it returns while its command keeps running.
-          # so: spawn a shell, shell backgrounds mount + writes pid, then waits.
-          # we never wait on any of it — the unit is systemd's problem now.
-          sudo systemd-run --unit=ragefs-mnt --collect /bin/bash -c "mount -t ragefs '$LOOP' /mnt/ragetest </dev/null >/tmp/mout.log 2>&1 & echo \$! > /tmp/mpid; wait"
+          # --no-block: do NOT wait for the start job — systemd-run waiting on
+          # JobRemoved hung this step for 13min in run 50186273521 (identical
+          # code was green once, so it's a real-but-random hang class).
+          # bg-guard: even a wedged sudo/systemd-run/cat can't hang this step;
+          # we poll with bash builtins and move on either way. t2c judges the
+          # result (mounted / stuck / never launched) — it never hangs.
+          (
+            LOOP=$(cat /tmp/loopdev)
+            sudo systemd-run --no-block --unit=ragefs-mnt --collect /bin/bash -c "mount -t ragefs '$LOOP' /mnt/ragetest </dev/null >/tmp/mout.log 2>&1 & echo \$! > /tmp/mpid; wait"
+          ) > /tmp/sr.out 2>&1 </dev/null &
+          BGPID=$!
+          i=0
+          while [ $i -lt 20 ]; do
+            kill -0 "$BGPID" 2>/dev/null || break
+            sleep 1
+            i=$((i + 1))
+          done
+          if kill -0 "$BGPID" 2>/dev/null; then
+            echo "systemd-run still running after 20s — unit state unknown, proceeding"
+          elif wait "$BGPID"; then
+            # success: unit enqueued, mount may already be D-stuck — do NOT
+            # touch the disk here (file reads after a D-stuck mount are the
+            # other hang class). t2c prints the stacks instead.
+            echo "systemd-run returned OK (unit enqueued)"
+          else
+            # failed = unit never launched = no D-state = disk reads are safe
+            echo "systemd-run FAILED:"
+            cat /tmp/sr.out
+          fi
           echo "::notice::mount launched"
           exit 0
       - name: "t2c: sysrq stack dump + verdict (must always exit)"
