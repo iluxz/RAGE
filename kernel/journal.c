@@ -182,6 +182,7 @@ int rage_txn_begin(struct rage_txn *tx, struct rage_sb_info *sbi)
 		return -ENOMEM;
 	memcpy(&tx->raw_backup, &sbi->raw, sizeof(sbi->raw));
 
+	pr_info("ragefs: txn begin jh_read\n");
 	if (jh_read(sbi, &tx->jh)) {
 		kvfree(tx->rec);
 		tx->rec = NULL;
@@ -278,6 +279,7 @@ static int txn_commit_batch(struct rage_txn *tx, __u32 from, __u32 count)
 
 		jh.head = cpu_to_le32(le32_to_cpu(jh.head) + 1);
 	}
+	pr_info("ragefs: txn sync records\n");
 	sync_blockdev(sb->s_bdev);	/* records durable */
 
 	/* commit record */
@@ -302,6 +304,7 @@ static int txn_commit_batch(struct rage_txn *tx, __u32 from, __u32 count)
 		jh.head = cpu_to_le32(le32_to_cpu(jh.head) + 1);
 	}
 	jh_write(sbi, &jh);
+	pr_info("ragefs: txn sync commit\n");
 	sync_blockdev(sb->s_bdev);	/* point of no return */
 
 	/* apply */
@@ -315,6 +318,7 @@ static int txn_commit_batch(struct rage_txn *tx, __u32 from, __u32 count)
 		mark_buffer_dirty(bh);
 		brelse(bh);
 	}
+	pr_info("ragefs: txn sync apply\n");
 	sync_blockdev(sb->s_bdev);
 
 	tx->jh = jh;
@@ -358,6 +362,7 @@ int rage_txn_commit(struct rage_txn *tx)
 	jh_write(sbi, &jh);
 	sbi->raw.state = cpu_to_le32(RAGE_STATE_CLEAN);
 	rage_write_super_blk(NULL, sbi);
+	pr_info("ragefs: txn sync reset\n");
 	sync_blockdev(sbi->sb->s_bdev);
 
 	kvfree(tx->rec);

@@ -127,10 +127,14 @@ static int rage_fill_super(struct super_block *sb, struct fs_context *fc)
 	struct inode *root;
 	int err = 0;
 
+	/* breadcrumbs: the busy-grabber unit tails dmesg — the LAST line
+	 * printed before the machine wedges names the deadlock site. */
+	pr_info("ragefs: fill entry\n");
 	if (!sb_set_blocksize(sb, RAGE_BLOCK_SIZE)) {
 		pr_err("ragefs: cannot set blocksize %d\n", RAGE_BLOCK_SIZE);
 		return -EINVAL;
 	}
+	pr_info("ragefs: fill blocksize ok\n");
 
 	bh = sb_bread(sb, 0);
 	if (!bh)
@@ -140,6 +144,7 @@ static int rage_fill_super(struct super_block *sb, struct fs_context *fc)
 		brelse(bh);
 		return -EINVAL;
 	}
+	pr_info("ragefs: fill superblock read\n");
 
 	sbi = kzalloc(sizeof(*sbi), GFP_KERNEL);
 	if (!sbi) {
@@ -188,14 +193,17 @@ static int rage_fill_super(struct super_block *sb, struct fs_context *fc)
 		err = PTR_ERR(root);
 		goto out_sbi;
 	}
+	pr_info("ragefs: fill root iget done\n");
 	sb->s_root = d_make_root(root);
 	if (!sb->s_root) {
 		err = -ENOMEM;
 		goto out_sbi;
 	}
+	pr_info("ragefs: fill root dentry done\n");
 
 	/* mount bookkeeping, journaled like everything else */
 	mutex_lock(&sbi->lock);
+	pr_info("ragefs: fill bookkeeping txn start\n");
 	{
 		struct rage_txn tx;
 
@@ -204,12 +212,15 @@ static int rage_fill_super(struct super_block *sb, struct fs_context *fc)
 				cpu_to_le32(le32_to_cpu(sbi->raw.mount_count) + 1);
 			sbi->raw.last_mount = cpu_to_le64(ktime_get_real_seconds());
 			rage_write_super_blk(&tx, sbi);
+			pr_info("ragefs: fill bookkeeping commit\n");
 			rage_txn_commit(&tx);
+			pr_info("ragefs: fill bookkeeping committed\n");
 		} else {
 			rage_txn_abort(&tx);
 		}
 	}
 	mutex_unlock(&sbi->lock);
+	pr_info("ragefs: fill done\n");
 
 	pr_info("ragefs: mounted, %llu blocks (%llu free), %u inodes\n",
 		le64_to_cpu(sbi->raw.total_blocks),
