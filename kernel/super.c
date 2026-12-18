@@ -9,7 +9,8 @@
 #include <linux/slab.h>
 #include <linux/stat.h>
 #include <linux/blkdev.h>
-#include <linux/build_bug.h>`n#include <linux/delay.h>
+#include <linux/build_bug.h>
+#include <linux/delay.h>
 
 #include "rage.h"
 
