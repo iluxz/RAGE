@@ -280,7 +280,7 @@ static int txn_commit_batch(struct rage_txn *tx, __u32 from, __u32 count)
 		jh.head = cpu_to_le32(le32_to_cpu(jh.head) + 1);
 	}
 	pr_info("ragefs: txn sync records\n");
-	sync_blockdev(sb->s_bdev);	/* records durable */
+	/* BISECTION2: sync stripped (records durable) */
 
 	/* commit record */
 	if (le32_to_cpu(jh.head) >= slots) {
@@ -305,7 +305,7 @@ static int txn_commit_batch(struct rage_txn *tx, __u32 from, __u32 count)
 	}
 	jh_write(sbi, &jh);
 	pr_info("ragefs: txn sync commit\n");
-	sync_blockdev(sb->s_bdev);	/* point of no return */
+	/* BISECTION2: sync stripped (point of no return) */
 
 	/* apply */
 	for (i = 0; i < count; i++) {
@@ -319,7 +319,7 @@ static int txn_commit_batch(struct rage_txn *tx, __u32 from, __u32 count)
 		brelse(bh);
 	}
 	pr_info("ragefs: txn sync apply\n");
-	sync_blockdev(sb->s_bdev);
+	/* BISECTION2: apply-flush stripped */
 
 	tx->jh = jh;
 	return 0;
@@ -363,7 +363,7 @@ int rage_txn_commit(struct rage_txn *tx)
 	sbi->raw.state = cpu_to_le32(RAGE_STATE_CLEAN);
 	rage_write_super_blk(NULL, sbi);
 	pr_info("ragefs: txn sync reset\n");
-	sync_blockdev(sbi->sb->s_bdev);
+	/* BISECTION2: final reset sync stripped */
 
 	kvfree(tx->rec);
 	tx->rec = NULL;

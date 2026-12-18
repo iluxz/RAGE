@@ -276,9 +276,7 @@ jobs:
           sleep 20
           # capture the stack FIRST: only memory ops (sleep/sudo/tee/dmesg).
           # no /proc reads of the hung pid, no file reads on the stuck path.
-          echo t | sudo tee /proc/sysrq-trigger >/dev/null || true
-          sleep 2
-          echo "--- dmesg after sysrq-t (all task stacks) ---"
+          echo "(sysrq-t removed: it wedged machines in run 1701316)"
           sudo dmesg | tail -n 4500
           if grep -q ragefs /proc/self/mountinfo; then
             echo "--- mout.log (mount completed) ---"
@@ -337,8 +335,7 @@ jobs:
           done
           if kill -0 "$BGPID" 2>/dev/null; then
             echo "t3 HUNG — dumping stacks (memory ops only)"
-            echo t | sudo tee /proc/sysrq-trigger >/dev/null || true
-            sleep 2
+            echo "(sysrq-t removed)"
             sudo dmesg | tail -n 4500
             echo "::error::file ops hung"
             exit 1
@@ -366,8 +363,7 @@ jobs:
           done
           if kill -0 "$BGPID" 2>/dev/null; then
             echo "t4 HUNG — dumping stacks (memory ops only)"
-            echo t | sudo tee /proc/sysrq-trigger >/dev/null || true
-            sleep 2
+            echo "(sysrq-t removed)"
             sudo dmesg | tail -n 4500
             echo "::error::umount/rmmod hung"
             exit 1
