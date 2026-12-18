@@ -142,43 +142,32 @@ jobs:
             /bin/bash -c '
               NL2=$(printf "\n\nx"); NL2=${NL2%x}
               san() { tr -cd "\11\12\15\40-\176"; }
-              push() {
-                if [ -n "$NUM" ]; then
-                  jq -n --arg b "$FULL" "{body:\$b}" | curl -sS -X PATCH -H "Authorization: token $GHT" -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" --data-binary @- "https://api.github.com/repos/iluxz/RAGE/issues/$NUM" >/dev/null 2>&1
-                else
-                  RESP=$(jq -n --arg t "ci stack dump: ragefs run $RUNID" --arg b "$FULL" "{title:\$t, body:\$b}" | curl -sS -X POST -H "Authorization: token $GHT" -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" --data-binary @- "https://api.github.com/repos/iluxz/RAGE/issues")
-                  NUM=$(echo "$RESP" | jq -r ".number // empty" 2>/dev/null)
-                fi
+              post() {
+                jq -n --arg t "$1" --arg b "$2" "{title:\$t, body:\$b}" | curl -sS -X POST -H "Authorization: token $GHT" -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" --data-binary @- "https://api.github.com/repos/iluxz/RAGE/issues"
               }
-              NUM=""
-              FULL="watchdog alive - run $RUNID (stage0 at arm time: proves post path)"
-              push
+              post "ci stack dump s0: ragefs run $RUNID" "watchdog alive at arm time (t=0)"
               sleep 8
               PROBE=""
               for d in /proc/[0-9]*; do
                 if read -r c < "$d/comm" 2>/dev/null; then PROBE="$PROBE ${d##*/}:$c"; fi
               done
-              D1=$( { echo "=== stage1 (+8s): procs (pid:comm) ==="; echo "$PROBE"; } 2>&1 | head -c 5000 | san )
-              FULL="$FULL$NL2$D1"
-              push
+              D1=$( { echo "=== s1 (+8s): survived sleep+probe; procs (pid:comm) ==="; echo "$PROBE"; } 2>&1 | head -c 6000 | san )
+              post "ci stack dump s1: ragefs run $RUNID" "$D1"
               echo t > /proc/sysrq-trigger
               sleep 2
-              D2=$( { echo "=== stage2 (+10s): sysrq dump ==="; dmesg | grep -A45 "task:mount " | head -c 18000; dmesg | grep -A30 -E "task:(Runner|systemd-run|sudo) " | head -c 6000; dmesg | tail -n 25; } 2>&1 | san )
-              FULL="$FULL$NL2$D2"
-              push
+              D2=$( { echo "=== s2 (+10s): sysrq dump ==="; dmesg | grep -A45 "task:mount " | head -c 25000; dmesg | grep -A30 -E "task:(Runner|systemd-run|sudo) " | head -c 8000; dmesg | tail -n 25; } 2>&1 | san )
+              post "ci stack dump s2: ragefs run $RUNID" "$D2"
               sleep 45
-              D3=$( { echo "=== stage3 (+55s): hung-task window ==="; dmesg | grep -A40 "blocked for more" | head -c 7000; echo; dmesg | tail -n 35; echo "=== mout.log/sr.out (best effort) ==="; cat /tmp/mout.log 2>/dev/null; cat /tmp/sr.out 2>/dev/null; } 2>&1 | san )
-              FULL="$FULL$NL2$D3"
-              push
+              D3=$( { echo "=== s3 (+55s): hung-task window ==="; dmesg | grep -A40 "blocked for more" | head -c 10000; echo; dmesg | tail -n 35; echo "=== mout.log/sr.out ==="; cat /tmp/mout.log 2>/dev/null; cat /tmp/sr.out 2>/dev/null; } 2>&1 | san )
+              post "ci stack dump s3: ragefs run $RUNID" "$D3"
               MP=""
               for d in /proc/[0-9]*; do
                 if read -r c < "$d/comm" 2>/dev/null; then if [ "$c" = "mount" ]; then MP=${d##*/}; break; fi; fi
               done
               if [ -n "$MP" ]; then
                 SK=$(cat "/proc/$MP/stack" 2>/dev/null | head -c 12000 | san)
-                D4=$( { echo "=== stage4: mount pid $MP /proc stack + wchan ==="; echo "$SK"; echo "wchan: $(cat /proc/$MP/wchan 2>/dev/null)"; grep -E "^(Name|State|PPid)" "/proc/$MP/status" 2>/dev/null; } 2>&1 | san )
-                FULL="$FULL$NL2$D4"
-                push
+                D4=$( { echo "=== s4: mount pid $MP /proc stack + wchan ==="; echo "$SK"; echo "wchan: $(cat /proc/$MP/wchan 2>/dev/null)"; grep -E "^(Name|State|PPid)" "/proc/$MP/status" 2>/dev/null; } 2>&1 | san )
+                post "ci stack dump s4: ragefs run $RUNID" "$D4"
                 # last resort: force the job to FAIL so its logs survive
                 pkill -9 -f "bash -e /home/runner/work/_t[e]mp" 2>/dev/null
               fi
