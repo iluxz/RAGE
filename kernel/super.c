@@ -9,7 +9,7 @@
 #include <linux/slab.h>
 #include <linux/stat.h>
 #include <linux/blkdev.h>
-#include <linux/build_bug.h>
+#include <linux/build_bug.h>`n#include <linux/delay.h>
 
 #include "rage.h"
 
@@ -130,11 +130,13 @@ static int rage_fill_super(struct super_block *sb, struct fs_context *fc)
 	/* breadcrumbs: the busy-grabber unit tails dmesg — the LAST line
 	 * printed before the machine wedges names the deadlock site. */
 	pr_info("ragefs: fill entry\n");
+	msleep(400); /* BISECTION3: stage for grabber */
 	if (!sb_set_blocksize(sb, RAGE_BLOCK_SIZE)) {
 		pr_err("ragefs: cannot set blocksize %d\n", RAGE_BLOCK_SIZE);
 		return -EINVAL;
 	}
 	pr_info("ragefs: fill blocksize ok\n");
+	msleep(400); /* BISECTION3: stage for grabber */
 
 	bh = sb_bread(sb, 0);
 	if (!bh)
@@ -145,6 +147,7 @@ static int rage_fill_super(struct super_block *sb, struct fs_context *fc)
 		return -EINVAL;
 	}
 	pr_info("ragefs: fill superblock read\n");
+	msleep(400); /* BISECTION3: stage for grabber */
 
 	sbi = kzalloc(sizeof(*sbi), GFP_KERNEL);
 	if (!sbi) {
@@ -194,18 +197,21 @@ static int rage_fill_super(struct super_block *sb, struct fs_context *fc)
 		goto out_sbi;
 	}
 	pr_info("ragefs: fill root iget done\n");
+	msleep(400); /* BISECTION3: stage for grabber */
 	sb->s_root = d_make_root(root);
 	if (!sb->s_root) {
 		err = -ENOMEM;
 		goto out_sbi;
 	}
 	pr_info("ragefs: fill root dentry done\n");
+	msleep(400); /* BISECTION3: stage for grabber */
 
 	/* mount bookkeeping — RESTORED for bisection step 2: the txn runs again
 	 * in fill_super, but journal.c has its sync_blockdev calls stripped.
 	 * if this + t3 survive, the lockup lives in those syncs. */
 	mutex_lock(&sbi->lock);
 	pr_info("ragefs: fill bookkeeping txn start\n");
+	msleep(400); /* BISECTION3: stage for grabber */
 	{
 		struct rage_txn tx;
 
@@ -215,8 +221,10 @@ static int rage_fill_super(struct super_block *sb, struct fs_context *fc)
 			sbi->raw.last_mount = cpu_to_le64(ktime_get_real_seconds());
 			rage_write_super_blk(&tx, sbi);
 			pr_info("ragefs: fill bookkeeping commit\n");
+	msleep(400); /* BISECTION3: stage for grabber */
 			rage_txn_commit(&tx);
 			pr_info("ragefs: fill bookkeeping committed\n");
+	msleep(400); /* BISECTION3: stage for grabber */
 		} else {
 			rage_txn_abort(&tx);
 		}

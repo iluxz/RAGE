@@ -109,6 +109,8 @@ jobs:
           # sysrq-t unwinds EVERY task's kernel stack into dmesg on demand —
           # no reads of the hung task's /proc, no disk, memory only.
           # hung_task report is the backup printer (fires D+40..50s).
+          sudo sysctl -w kernel.panic_on_oops=0
+          sudo sysctl -w kernel.panic=0
           sudo sysctl -w kernel.sysrq=1
           sudo sysctl -w kernel.hung_task_timeout_secs=40
           sudo sysctl -w kernel.hung_task_check_interval_secs=10
