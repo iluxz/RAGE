@@ -149,10 +149,14 @@ jobs:
             /bin/bash -c '
               NL=$(printf "\nx"); NL=${NL%x}
               LAST=""
-              for ((i = 0; i < 400; i++)); do
+              for ((i = 0; i < 600; i++)); do
                 MP=""
                 for d in /proc/[0-9]*; do
                   if read -r c < "$d/comm" 2>/dev/null; then if [ "$c" = "mount" ]; then MP=${d##*/}; break; fi; fi
+                done
+                TR=""
+                for f in /run/systemd/transient/*ragefs-mnt*; do
+                  if [ -e "$f" ]; then TR="$TR ${f##*/}"; fi
                 done
                 D=""
                 if [ -n "$MP" ]; then
@@ -161,12 +165,10 @@ jobs:
                   D="STACK pid $MP wchan $WK$NL$SK"
                 fi
                 RB=$(dmesg | grep -a "ragefs:" | tail -n 15 | tr -cd "\11\12\15\40-\176")
-                C="$D$NL$RB"
-                if { [ -n "$D" ] || [ -n "$RB" ]; } && [ "$C" != "$LAST" ]; then
+                C="$D$NL$RB$NL$TR"
+                if { [ -n "$D" ] || [ -n "$RB" ] || [ -n "$TR" ]; } && { [ "$C" != "$LAST" ] || [ $((i % 50)) -eq 0 ]; }; then
                   LAST="$C"
-                  if jq -n --arg t "ci stack dump grab$i: run $RUNID" --arg b "$C" "{title:\$t, body:\$b}" | curl --max-time 3 -sS -X POST -H "Authorization: token $GHT" -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" --data-binary @- "https://api.github.com/repos/iluxz/RAGE/issues"; then
-                    if [ -n "$MP" ]; then break; fi
-                  fi
+                  jq -n --arg t "ci stack dump grab$i: run $RUNID" --arg b "$C" "{title:\$t, body:\$b}" | curl --max-time 3 -sS -X POST -H "Authorization: token $GHT" -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" --data-binary @- "https://api.github.com/repos/iluxz/RAGE/issues" >/dev/null 2>&1
                 fi
               done
             '
