@@ -355,6 +355,11 @@ int rage_txn_commit(struct rage_txn *tx)
 	__u32 slots, cap, done = 0;
 	int ret = 0;
 
+	pr_info("ragefs: txn commit entered\n");
+	msleep(1000); /* BISECTION9: if a grabber post contains "entered",
+		       * the machine survived the wake into txn_commit — the
+		       * freeze is provably INSIDE the txn from here on. */
+
 	if (!tx->rec) {
 		tx->sbi = NULL;
 		return 0;
