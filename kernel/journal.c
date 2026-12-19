@@ -248,8 +248,13 @@ static int txn_commit_batch(struct rage_txn *tx, __u32 from, __u32 count)
 {
 	struct rage_sb_info *sbi = tx->sbi;
 	struct super_block *sb = sbi->sb;
-	struct rage_journal_hdr jh = tx->jh;
-	__u32 slots = le32_to_cpu(jh.slots);
+	/* BISECTION10: was `struct rage_journal_hdr jh = tx->jh;` — a 4KB
+	 * stack copy. fill_super(tx 6.3KB) -> rage_txn_commit(jh 4.1KB) ->
+	 * this frame(4.1KB) + the mount syscall path (~3.5KB) exceeded the
+	 * 16KB kernel stack at THIS function's prologue → double-fault panic
+	 * → the machine-wide halt. operate on tx->jh in place. */
+	struct rage_journal_hdr *jh = &tx->jh;
+	__u32 slots = le32_to_cpu(jh->slots);
 	__u32 i;
 
 	pr_info("ragefs: txn batch entry\n");
@@ -261,12 +266,12 @@ static int txn_commit_batch(struct rage_txn *tx, __u32 from, __u32 count)
 		__u64 hb, db;
 		struct buffer_head *bh;
 
-		if (le32_to_cpu(jh.head) >= slots) {
+		if (le32_to_cpu(jh->head) >= slots) {
 			/* all prior records were applied + synced, safe to wrap */
-			jh.head = 0;
-			jh.tail = 0;
+			jh->head = 0;
+			jh->tail = 0;
 		}
-		slot_blocks(&sbi->raw, le32_to_cpu(jh.head), &hb, &db);
+		slot_blocks(&sbi->raw, le32_to_cpu(jh->head), &hb, &db);
 		bh = sb_getblk(sb, hb);
 		if (!bh)
 			return -EIO;
@@ -291,7 +296,7 @@ static int txn_commit_batch(struct rage_txn *tx, __u32 from, __u32 count)
 		mark_buffer_dirty(bh);
 		brelse(bh);
 
-		jh.head = cpu_to_le32(le32_to_cpu(jh.head) + 1);
+		jh->head = cpu_to_le32(le32_to_cpu(jh->head) + 1);
 	}
 	pr_info("ragefs: txn sync records\n");
 	msleep(1000); /* BISECTION4: stage for grabber */
@@ -299,15 +304,15 @@ static int txn_commit_batch(struct rage_txn *tx, __u32 from, __u32 count)
 	/* BISECTION2: sync stripped (records durable) */
 
 	/* commit record */
-	if (le32_to_cpu(jh.head) >= slots) {
-		jh.head = 0;
-		jh.tail = 0;
+	if (le32_to_cpu(jh->head) >= slots) {
+		jh->head = 0;
+		jh->tail = 0;
 	}
 	{
 		__u64 hb, db;
 		struct buffer_head *bh;
 
-		slot_blocks(&sbi->raw, le32_to_cpu(jh.head), &hb, &db);
+		slot_blocks(&sbi->raw, le32_to_cpu(jh->head), &hb, &db);
 		bh = sb_getblk(sb, hb);
 		if (!bh)
 			return -EIO;
@@ -317,12 +322,12 @@ static int txn_commit_batch(struct rage_txn *tx, __u32 from, __u32 count)
 		set_buffer_uptodate(bh);
 		mark_buffer_dirty(bh);
 		brelse(bh);
-		jh.head = cpu_to_le32(le32_to_cpu(jh.head) + 1);
+		jh->head = cpu_to_le32(le32_to_cpu(jh->head) + 1);
 	}
 	pr_info("ragefs: txn commit rec written\n");
 	msleep(1000); /* BISECTION4: stage for grabber */
 	pr_info("ragefs: txn commit rec awake\n");
-	jh_write(sbi, &jh);
+	jh_write(sbi, jh);
 	pr_info("ragefs: txn sync commit\n");
 	msleep(1000); /* BISECTION4: stage for grabber */
 	pr_info("ragefs: txn commit head awake\n");
@@ -344,14 +349,16 @@ static int txn_commit_batch(struct rage_txn *tx, __u32 from, __u32 count)
 	pr_info("ragefs: txn apply awake\n");
 	/* BISECTION2: apply-flush stripped */
 
-	tx->jh = jh;
+	/* tx->jh already updated in place — no write-back needed */
 	return 0;
 }
 
 int rage_txn_commit(struct rage_txn *tx)
 {
 	struct rage_sb_info *sbi = tx->sbi;
-	struct rage_journal_hdr jh;
+	/* BISECTION10: the 4KB local `struct rage_journal_hdr jh` removed —
+	 * combined with txn_commit_batch's copy it blew the 16KB kernel
+	 * stack. reset section now operates on tx->jh in place. */
 	__u32 slots, cap, done = 0;
 	int ret = 0;
 
@@ -382,12 +389,11 @@ int rage_txn_commit(struct rage_txn *tx)
 	}
 
 	/* all batches applied — reset journal, mark clean */
-	jh = tx->jh;
-	memset(&jh, 0, sizeof(jh));
-	memcpy(jh.magic, RAGE_JMAGIC, 8);
-	jh.slots = cpu_to_le32(journal_slots(&sbi->raw));
-	jh.txid = cpu_to_le64(tx->txid);
-	jh_write(sbi, &jh);
+	memset(&tx->jh, 0, sizeof(tx->jh));
+	memcpy(tx->jh.magic, RAGE_JMAGIC, 8);
+	tx->jh.slots = cpu_to_le32(journal_slots(&sbi->raw));
+	tx->jh.txid = cpu_to_le64(tx->txid);
+	jh_write(sbi, &tx->jh);
 	sbi->raw.state = cpu_to_le32(RAGE_STATE_CLEAN);
 	rage_write_super_blk(NULL, sbi);
 	pr_info("ragefs: txn sync reset\n");
