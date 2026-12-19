@@ -230,6 +230,10 @@ static int rage_fill_super(struct super_block *sb, struct fs_context *fc)
 			pr_info("ragefs: fill bookkeeping commit\n");
 			msleep(1000); /* BISECTION3: stage for grabber */
 			pr_info("ragefs: fill txn entering commit awake\n");
+			msleep(1000); /* BISECTION7: grabber posts "awake" during
+				       * this sleep — closes the ~1ms blind window
+				       * between the awake print and txn_commit */
+			pr_info("ragefs: fill txn commit starting\n");
 			rage_txn_commit(&tx);
 			pr_info("ragefs: fill bookkeeping committed\n");
 			msleep(1000); /* BISECTION3: stage for grabber */

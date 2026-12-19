@@ -101,16 +101,22 @@ jobs:
           # superblock, inside msleep, no ops running) — the only async
           # consequence of a dirty bdev buffer is writeback through the loop
           # device. if fill now survives, writeback is the killer.
+          # BISECTION6 lesson: the /sys/class/bdi/* glob matched NOTHING (the
+          # read-back marker printed empty) — prove what exists first, then
+          # disable writeback wherever it actually lives (find fallback).
+          echo "ragefs: bdi ls: $(ls /sys/class/bdi 2>&1 | head -c 160)" | sudo tee /dev/kmsg >/dev/null
+          echo "ragefs: wb files: $(find /sys -name dirty_writeback_centisecs 2>/dev/null | head -c 300)" | sudo tee /dev/kmsg >/dev/null
+          shopt -s nullglob
           for f in /sys/class/bdi/*/dirty_writeback_centisecs; do
             echo 0 | sudo tee "$f" >/dev/null || true
           done
-          for f in /sys/class/bdi/*/dirty_expire_centisecs; do
+          for f in $(find /sys -name dirty_writeback_centisecs 2>/dev/null); do
+            echo 0 | sudo tee "$f" >/dev/null || true
+          done
+          for f in $(find /sys -name dirty_expire_centisecs 2>/dev/null); do
             echo 999999999 | sudo tee "$f" >/dev/null || true
           done
-          # read the values back into kmsg so the grabber's last pre-freeze
-          # post proves whether the disable actually applied (cancelled runs
-          # lose t1c's log — this is the only surviving evidence)
-          echo "ragefs: bdi wb now: $(grep -h . /sys/class/bdi/*/dirty_writeback_centisecs | sort -u | tr '\n' ',') expire: $(grep -h . /sys/class/bdi/*/dirty_expire_centisecs | sort -u | tr '\n' ',')" | sudo tee /dev/kmsg >/dev/null
+          echo "ragefs: bdi wb now: $(find /sys -name dirty_writeback_centisecs -exec cat {} \; 2>/dev/null | sort -u | tr '\n' ',')" | sudo tee /dev/kmsg >/dev/null
           echo "::notice::t1c OK"
       # IMPORTANT CI LESSON: a CANCELLED job (timeout-minutes hit) loses ALL of
       # its logs — verified via the API, cancelled jobs 404 on /jobs/:id/logs.
@@ -183,7 +189,7 @@ jobs:
                 fi
                 RB=$(dmesg | grep -a "ragefs:" | tail -n 15 | tr -cd "\11\12\15\40-\176")
                 EX=$(cat /sys/class/bdi/*/dirty_writeback_centisecs 2>/dev/null | tr "\n" ",")
-                EX="$EX $(grep -a nr_dirty /proc/meminfo)"
+                EX="$EX $(grep -a nr_dirty /proc/meminfo) $(grep -a nr_writeback /proc/vmstat)"
                 C="$D$NL$RB$NL$TR$NL$EX"
                 if { [ -n "$D" ] || [ -n "$RB" ] || [ -n "$TR" ]; } && { [ "$C" != "$LAST" ] || [ $((i % 50)) -eq 0 ]; }; then
                   LAST="$C"
