@@ -394,6 +394,21 @@ impl BlockDev {
             .open(path)
             .map_err(|e| e.to_string())?;
         let len = file.metadata().map_err(|e| e.to_string())?.len();
+        // fail loudly NOW instead of "block N out of range" on every later op
+        if len == 0 {
+            return Err(format!(
+                "{} is 0 bytes — refusing to open (set_len never took effect? \
+                 if the file lives on a mounted ragefs, the kernel module must \
+                 persist truncate — see rage_fill_vfs_inode i_op fix)",
+                path.display()
+            ));
+        }
+        if len % BLOCK_SIZE as u64 != 0 {
+            return Err(format!(
+                "{} is {len} bytes — not a multiple of {BLOCK_SIZE} (truncated or partial image)",
+                path.display()
+            ));
+        }
         Ok(BlockDev {
             file,
             total_blocks: len / BLOCK_SIZE as u64,
@@ -587,6 +602,19 @@ pub fn format(path: &Path, size_bytes: u64) -> Result<(), String> {
             .map_err(|e| e.to_string())?;
         f.set_len(total_blocks * BLOCK_SIZE as u64)
             .map_err(|e| e.to_string())?;
+        // belt against silent no-ops: verify the size actually took effect
+        // (a filesystem that lies about truncate — e.g. simple_setattr
+        // fallback with no i_op->setattr — would otherwise pass set_len's
+        // Result check while the file stays tiny)
+        let want = total_blocks * BLOCK_SIZE as u64;
+        let got = f.metadata().map_err(|e| e.to_string())?.len();
+        if got != want {
+            return Err(format!(
+                "set_len reported success but {} is {got} bytes (expected {want}) — \
+                 the filesystem did not persist the size",
+                path.display()
+            ));
+        }
         f.sync_all().map_err(|e| e.to_string())?;
     }
 

@@ -332,6 +332,14 @@ static void rage_fill_vfs_inode(struct inode *inode)
 	if (S_ISREG(inode->i_mode)) {
 		inode->i_fop = &rage_file_ops;
 		inode->i_mapping->a_ops = &rage_aops;
+		/* regular files NEED i_op->setattr: without it notify_change
+		 * falls back to simple_setattr, which updates i_size in memory
+		 * ONLY (never journaled) — File::set_len then "succeeds" while
+		 * the on-disk size stays 0, and after inode eviction every stat
+		 * reverts (rage format on ragefs produced a 393216-byte stub:
+		 * the metadata footprint). keep frames small — no rage_txn or
+		 * rage_journal_hdr locals anywhere (see journal.c note). */
+		inode->i_op = &rage_file_inode_ops;
 	} else if (S_ISDIR(inode->i_mode)) {
 		inode->i_fop = &rage_dir_ops;
 		inode->i_op = &rage_dir_inode_ops;
