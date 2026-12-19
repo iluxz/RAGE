@@ -531,9 +531,11 @@ static int rage_rename(struct mnt_idmap *idmap, struct inode *old_dir,
 		goto out_abort;
 	rage_write_inode_blk(&tx, sbi, old_dir->i_ino, &RAGE_I(old_dir)->di);
 	rage_write_inode_blk(&tx, sbi, new_dir->i_ino, &RAGE_I(new_dir)->di);
-	if (d_inode(new_dentry))
-		rage_write_inode_blk(&tx, sbi, d_inode(new_dentry)->i_ino,
-				     &RAGE_I(d_inode(new_dentry))->di);
+	/* DO NOT rewrite the replaced target's inode here: rage_free_inode_no
+	 * already queued the zeroed slot above, and rage_txn_write collapses
+	 * same-block records last-write-wins — re-writing the stale VFS di
+	 * (mode still nonzero) resurrected the freed inode and drifted the
+	 * free-inode counter vs a fresh recount (the "892 vs 886" WARN). */
 	rage_write_super_blk(&tx, sbi);
 	err = rage_txn_commit(&tx);
 	mutex_unlock(&sbi->lock);
