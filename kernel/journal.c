@@ -193,12 +193,10 @@ int rage_txn_begin(struct rage_txn *tx, struct rage_sb_info *sbi)
 	tx->txid = le64_to_cpu(tx->jh.txid);
 
 	/* mark fs dirty — durable before any record applies (synced in commit)
-	 * BISECTION6: the direct dirty write is CUT — it was the only
-	 * async-triggering op before the freeze-during-sleep (jh_read and the
-	 * &tx overlay write are synchronous and completed). if the freeze
-	 * disappears, mark_buffer_dirty of the superblock is the trigger. */
+	 * BISECTION6 cut was RESTORED: the freeze was the stack overflow at
+	 * txn_commit_batch (fixed), not this write. */
 	sbi->raw.state = cpu_to_le32(RAGE_STATE_DIRTY);
-	/* rage_write_super_blk(NULL, sbi); — BISECTION6 cut */
+	rage_write_super_blk(NULL, sbi);
 	return 0;
 }
 
@@ -301,7 +299,10 @@ static int txn_commit_batch(struct rage_txn *tx, __u32 from, __u32 count)
 	pr_info("ragefs: txn sync records\n");
 	msleep(1000); /* BISECTION4: stage for grabber */
 	pr_info("ragefs: txn records awake\n");
-	/* BISECTION2: sync stripped (records durable) */
+	sync_blockdev(sb->s_bdev);	/* records durable — BISECTION2 RESTORED:
+				 * read path (block_read_full_folio) issues
+				 * real device reads, so applied data must
+				 * reach the device before write_iter returns */
 
 	/* commit record */
 	if (le32_to_cpu(jh->head) >= slots) {
@@ -331,7 +332,7 @@ static int txn_commit_batch(struct rage_txn *tx, __u32 from, __u32 count)
 	pr_info("ragefs: txn sync commit\n");
 	msleep(1000); /* BISECTION4: stage for grabber */
 	pr_info("ragefs: txn commit head awake\n");
-	/* BISECTION2: sync stripped (point of no return) */
+	sync_blockdev(sb->s_bdev);	/* point of no return — BISECTION2 RESTORED */
 
 	/* apply */
 	for (i = 0; i < count; i++) {
@@ -347,7 +348,8 @@ static int txn_commit_batch(struct rage_txn *tx, __u32 from, __u32 count)
 	pr_info("ragefs: txn sync apply\n");
 	msleep(1000); /* BISECTION4: stage for grabber */
 	pr_info("ragefs: txn apply awake\n");
-	/* BISECTION2: apply-flush stripped */
+	sync_blockdev(sb->s_bdev);	/* BISECTION2 RESTORED: applied blocks
+				 * must be on the device for folio reads */
 
 	/* tx->jh already updated in place — no write-back needed */
 	return 0;
@@ -399,7 +401,7 @@ int rage_txn_commit(struct rage_txn *tx)
 	pr_info("ragefs: txn sync reset\n");
 	msleep(1000); /* BISECTION4: stage for grabber */
 	pr_info("ragefs: txn reset awake\n");
-	/* BISECTION2: final reset sync stripped */
+	sync_blockdev(sbi->sb->s_bdev);	/* BISECTION2 RESTORED */
 
 	kvfree(tx->rec);
 	tx->rec = NULL;
