@@ -17,7 +17,6 @@
  */
 #include <linux/slab.h>
 #include <linux/kernel.h>
-#include <linux/delay.h>	/* msleep: BISECTION4 staging */
 
 #include "rage.h"
 
@@ -183,7 +182,6 @@ int rage_txn_begin(struct rage_txn *tx, struct rage_sb_info *sbi)
 		return -ENOMEM;
 	memcpy(&tx->raw_backup, &sbi->raw, sizeof(sbi->raw));
 
-	pr_info("ragefs: txn begin jh_read\n");
 	if (jh_read(sbi, &tx->jh)) {
 		kvfree(tx->rec);
 		tx->rec = NULL;
@@ -192,9 +190,7 @@ int rage_txn_begin(struct rage_txn *tx, struct rage_sb_info *sbi)
 	tx->jh.txid = cpu_to_le64(le64_to_cpu(tx->jh.txid) + 1);
 	tx->txid = le64_to_cpu(tx->jh.txid);
 
-	/* mark fs dirty — durable before any record applies (synced in commit)
-	 * BISECTION6 cut was RESTORED: the freeze was the stack overflow at
-	 * txn_commit_batch (fixed), not this write. */
+	/* mark fs dirty — durable before any record applies (synced in commit) */
 	sbi->raw.state = cpu_to_le32(RAGE_STATE_DIRTY);
 	rage_write_super_blk(NULL, sbi);
 	return 0;
@@ -246,18 +242,15 @@ static int txn_commit_batch(struct rage_txn *tx, __u32 from, __u32 count)
 {
 	struct rage_sb_info *sbi = tx->sbi;
 	struct super_block *sb = sbi->sb;
-	/* BISECTION10: was `struct rage_journal_hdr jh = tx->jh;` — a 4KB
-	 * stack copy. fill_super(tx 6.3KB) -> rage_txn_commit(jh 4.1KB) ->
-	 * this frame(4.1KB) + the mount syscall path (~3.5KB) exceeded the
-	 * 16KB kernel stack at THIS function's prologue → double-fault panic
-	 * → the machine-wide halt. operate on tx->jh in place. */
+	/* NOTE: operate on tx->jh in place — a by-value copy of this 4KB
+	 * header here AND in rage_txn_commit pushed the mount syscall path
+	 * past the 16KB kernel stack at this function's prologue
+	 * (fill_super's tx 6.3KB + both jh copies + VFS frames ≈ 18KB)
+	 * → stack-guard fault → double-fault panic → machine-wide halt.
+	 * keep this frame small: no rage_journal_hdr locals, ever. */
 	struct rage_journal_hdr *jh = &tx->jh;
 	__u32 slots = le32_to_cpu(jh->slots);
 	__u32 i;
-
-	pr_info("ragefs: txn batch entry\n");
-	msleep(1000); /* BISECTION4: stage for grabber */
-	pr_info("ragefs: txn batch entry awake\n");
 
 	/* journal must be on disk before anything real changes */
 	for (i = 0; i < count; i++) {
@@ -280,11 +273,6 @@ static int txn_commit_batch(struct rage_txn *tx, __u32 from, __u32 count)
 		set_buffer_uptodate(bh);
 		mark_buffer_dirty(bh);
 		brelse(bh);
-		if (i == 0) {
-			pr_info("ragefs: txn slot0 hdr written\n");
-			msleep(1000); /* BISECTION4: stage for grabber */
-			pr_info("ragefs: txn slot0 awake\n");
-		}
 
 		bh = sb_getblk(sb, db);
 		if (!bh)
@@ -296,13 +284,7 @@ static int txn_commit_batch(struct rage_txn *tx, __u32 from, __u32 count)
 
 		jh->head = cpu_to_le32(le32_to_cpu(jh->head) + 1);
 	}
-	pr_info("ragefs: txn sync records\n");
-	msleep(1000); /* BISECTION4: stage for grabber */
-	pr_info("ragefs: txn records awake\n");
-	sync_blockdev(sb->s_bdev);	/* records durable — BISECTION2 RESTORED:
-				 * read path (block_read_full_folio) issues
-				 * real device reads, so applied data must
-				 * reach the device before write_iter returns */
+	sync_blockdev(sb->s_bdev);	/* records durable */
 
 	/* commit record */
 	if (le32_to_cpu(jh->head) >= slots) {
@@ -325,14 +307,8 @@ static int txn_commit_batch(struct rage_txn *tx, __u32 from, __u32 count)
 		brelse(bh);
 		jh->head = cpu_to_le32(le32_to_cpu(jh->head) + 1);
 	}
-	pr_info("ragefs: txn commit rec written\n");
-	msleep(1000); /* BISECTION4: stage for grabber */
-	pr_info("ragefs: txn commit rec awake\n");
 	jh_write(sbi, jh);
-	pr_info("ragefs: txn sync commit\n");
-	msleep(1000); /* BISECTION4: stage for grabber */
-	pr_info("ragefs: txn commit head awake\n");
-	sync_blockdev(sb->s_bdev);	/* point of no return — BISECTION2 RESTORED */
+	sync_blockdev(sb->s_bdev);	/* point of no return */
 
 	/* apply */
 	for (i = 0; i < count; i++) {
@@ -345,29 +321,20 @@ static int txn_commit_batch(struct rage_txn *tx, __u32 from, __u32 count)
 		mark_buffer_dirty(bh);
 		brelse(bh);
 	}
-	pr_info("ragefs: txn sync apply\n");
-	msleep(1000); /* BISECTION4: stage for grabber */
-	pr_info("ragefs: txn apply awake\n");
-	sync_blockdev(sb->s_bdev);	/* BISECTION2 RESTORED: applied blocks
-				 * must be on the device for folio reads */
+	sync_blockdev(sb->s_bdev);
 
-	/* tx->jh already updated in place — no write-back needed */
+	/* tx->jh already updated in place (jh points at it) — no write-back */
 	return 0;
 }
 
 int rage_txn_commit(struct rage_txn *tx)
 {
 	struct rage_sb_info *sbi = tx->sbi;
-	/* BISECTION10: the 4KB local `struct rage_journal_hdr jh` removed —
-	 * combined with txn_commit_batch's copy it blew the 16KB kernel
-	 * stack. reset section now operates on tx->jh in place. */
+	/* no `struct rage_journal_hdr` locals here or in txn_commit_batch —
+	 * see the note there: nested 4KB copies overflowed the 16KB kernel
+	 * stack at txn_commit_batch's prologue (double-fault panic). */
 	__u32 slots, cap, done = 0;
 	int ret = 0;
-
-	pr_info("ragefs: txn commit entered\n");
-	msleep(1000); /* BISECTION9: if a grabber post contains "entered",
-		       * the machine survived the wake into txn_commit — the
-		       * freeze is provably INSIDE the txn from here on. */
 
 	if (!tx->rec) {
 		tx->sbi = NULL;
@@ -398,17 +365,11 @@ int rage_txn_commit(struct rage_txn *tx)
 	jh_write(sbi, &tx->jh);
 	sbi->raw.state = cpu_to_le32(RAGE_STATE_CLEAN);
 	rage_write_super_blk(NULL, sbi);
-	pr_info("ragefs: txn sync reset\n");
-	msleep(1000); /* BISECTION4: stage for grabber */
-	pr_info("ragefs: txn reset awake\n");
-	sync_blockdev(sbi->sb->s_bdev);	/* BISECTION2 RESTORED */
+	sync_blockdev(sbi->sb->s_bdev);
 
 	kvfree(tx->rec);
 	tx->rec = NULL;
 	tx->sbi = NULL;
-	pr_info("ragefs: txn commit done\n");
-	msleep(1000); /* BISECTION4: stage for grabber */
-	pr_info("ragefs: txn commit done awake\n");
 	return ret;
 }
 

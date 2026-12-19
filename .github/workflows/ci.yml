@@ -96,27 +96,6 @@ jobs:
           set -ex
           sudo losetup -f --show /tmp/rage.img | tee /tmp/loopdev
           sudo mkdir -p /mnt/ragetest
-          # BISECTION5: disable periodic writeback machine-wide. bisection5
-          # showed the freeze is ASYNC (~0.5-1s after mark_buffer_dirty of the
-          # superblock, inside msleep, no ops running) — the only async
-          # consequence of a dirty bdev buffer is writeback through the loop
-          # device. if fill now survives, writeback is the killer.
-          # BISECTION6 lesson: the /sys/class/bdi/* glob matched NOTHING (the
-          # read-back marker printed empty) — prove what exists first, then
-          # disable writeback wherever it actually lives (find fallback).
-          echo "ragefs: bdi ls: $(ls /sys/class/bdi 2>&1 | head -c 160)" | sudo tee /dev/kmsg >/dev/null
-          echo "ragefs: wb files: $(find /sys -name dirty_writeback_centisecs 2>/dev/null | head -c 300)" | sudo tee /dev/kmsg >/dev/null
-          shopt -s nullglob
-          for f in /sys/class/bdi/*/dirty_writeback_centisecs; do
-            echo 0 | sudo tee "$f" >/dev/null || true
-          done
-          for f in $(find /sys -name dirty_writeback_centisecs 2>/dev/null); do
-            echo 0 | sudo tee "$f" >/dev/null || true
-          done
-          for f in $(find /sys -name dirty_expire_centisecs 2>/dev/null); do
-            echo 999999999 | sudo tee "$f" >/dev/null || true
-          done
-          echo "ragefs: bdi wb now: $(find /sys -name dirty_writeback_centisecs -exec cat {} \; 2>/dev/null | sort -u | tr '\n' ',')" | sudo tee /dev/kmsg >/dev/null
           echo "::notice::t1c OK"
       # IMPORTANT CI LESSON: a CANCELLED job (timeout-minutes hit) loses ALL of
       # its logs — verified via the API, cancelled jobs 404 on /jobs/:id/logs.
@@ -258,15 +237,6 @@ jobs:
       - name: "t2b: launch mount (bg-guarded, never hangs the step)"
         run: |
           set -ex
-          # BISECTION5 probe: minimal FORCED write straight to the loop bdev
-          # (dd is buffered — blockdev --flushbufs forces the actual loop
-          # write). if the machine halts here, generic loop-bdev writes are
-          # the killer: the grabber's last marker will be the "about to" line.
-          LOOP=$(cat /tmp/loopdev)
-          echo "ragefs: loop write probe about to happen" | sudo tee /dev/kmsg >/dev/null
-          sudo dd if=/dev/zero of="$LOOP" bs=4096 count=1 seek=1000 status=none
-          sudo blockdev --flushbufs "$LOOP"
-          echo "ragefs: loop write probe survived" | sudo tee /dev/kmsg >/dev/null
           # --no-block: do NOT wait for the start job — systemd-run waiting on
           # JobRemoved hung this step for 13min in run 50186273521 (identical
           # code was green once, so it's a real-but-random hang class).
