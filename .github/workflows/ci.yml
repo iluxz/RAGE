@@ -369,12 +369,14 @@ jobs:
             grep -q "rev 8" /mnt/ragetest/rp.txt
             # BUG2: format an image that LIVES ON ragefs — set_len must really
             # persist (4 MiB) or the file ends up as the 393216-byte metadata
-            # stub and later ops die with "block N out of range"
-            ./target/release/rage format /mnt/ragetest/inner.img 4
+            # stub and later ops die with "block N out of range".
+            # sudo: ragefs root is root:root 755 (mkfs), and BlockDev opens
+            # O_RDWR — same as RAGEOS, where init runs these as root.
+            sudo ./target/release/rage format /mnt/ragetest/inner.img 4
             sz=$(stat -c %s /mnt/ragetest/inner.img)
             echo "inner.img size: $sz"
             test "$sz" = "4194304"
-            ./target/release/rage check /mnt/ragetest/inner.img
+            sudo ./target/release/rage check /mnt/ragetest/inner.img
           ) > /tmp/t3b.out 2>&1 </dev/null &
           BGPID=$!
           i=0
