@@ -351,16 +351,63 @@ jobs:
           cat /tmp/t3.out
           wait "$BGPID"
           echo "::notice::file ops OK"
+      - name: "t3b: rename-replace loop + format-on-ragefs (bug1/bug2 regressions)"
+        run: |
+          set -ex
+          grep -q ragefs /proc/self/mountinfo || { echo "::error::not mounted"; exit 1; }
+          # bg-guarded like t3: a kernel regression must FAIL this step (logs
+          # kept), never hang the job into a cancel (cancelled = no logs).
+          (
+            set -ex
+            # BUG1: N atomic tmp+rename replaces — rage_free_inode_no used to
+            # be followed by a stale rewrite of the replaced inode, drifting
+            # the free-inode counter (rage check: "892 vs 886" WARN)
+            for i in 1 2 3 4 5 6 7 8; do
+              echo "rev $i" | sudo tee /mnt/ragetest/rp.tmp >/dev/null
+              sudo mv -f /mnt/ragetest/rp.tmp /mnt/ragetest/rp.txt
+            done
+            grep -q "rev 8" /mnt/ragetest/rp.txt
+            # BUG2: format an image that LIVES ON ragefs — set_len must really
+            # persist (4 MiB) or the file ends up as the 393216-byte metadata
+            # stub and later ops die with "block N out of range"
+            ./target/release/rage format /mnt/ragetest/inner.img 4
+            sz=$(stat -c %s /mnt/ragetest/inner.img)
+            echo "inner.img size: $sz"
+            test "$sz" = "4194304"
+            ./target/release/rage check /mnt/ragetest/inner.img
+          ) > /tmp/t3b.out 2>&1 </dev/null &
+          BGPID=$!
+          i=0
+          while [ $i -lt 150 ]; do
+            kill -0 "$BGPID" 2>/dev/null || break
+            sleep 1
+            i=$((i + 1))
+          done
+          if kill -0 "$BGPID" 2>/dev/null; then
+            echo "t3b HUNG — dumping stacks (memory ops only)"
+            sudo dmesg | tail -n 4500
+            echo "::error::rename/format ops hung"
+            exit 1
+          fi
+          cat /tmp/t3b.out
+          wait "$BGPID"
+          echo "::notice::t3b OK"
       - name: "t4: umount + rmmod + rust fsck (suspect #3) — bg-guarded"
         run: |
           set -ex
           (
-            set -ex
+            set -exo pipefail
             sudo timeout -k 5 60 umount /mnt/ragetest
             LOOP=$(cat /tmp/loopdev)
             sudo timeout -k 5 30 losetup -d "$LOOP"
             sudo timeout -k 5 60 rmmod ragefs || true
-            ./target/release/rage check /tmp/rage.img
+            # BUG1 assertion: the counter must match a fresh recount after the
+            # t3b rename-replace storm (rage check prints WARN but exits 0)
+            ./target/release/rage check /tmp/rage.img | tee /tmp/check.out
+            if grep -q "inode free counter" /tmp/check.out; then
+              echo "::error::free-inode counter drift after rename-replace (bug1 regression)"
+              exit 1
+            fi
           ) > /tmp/t4.out 2>&1 </dev/null &
           BGPID=$!
           i=0
