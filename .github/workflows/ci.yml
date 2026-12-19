@@ -171,7 +171,7 @@ jobs:
                 EX="$EX $(grep -a nr_dirty /proc/meminfo) $(grep -a nr_writeback /proc/vmstat) T=$(printf "%(%s)T" -1)"
                 C="$D$NL$RB$NL$TR$NL$EX"
                 # gate: only post while the mount PROCESS exists — during a
-                # healthy mount that's a handful of posts (fill takes ms), on
+                # healthy mount that is a handful of posts (fill takes ms), on
                 # a stuck mount it keeps flowing. no heartbeat spam on green
                 # runs (the freeze hunt needed it; the freeze is solved).
                 if [ -n "$MP" ] && { [ "$C" != "$LAST" ] || [ $((i % 5)) -eq 0 ]; }; then
