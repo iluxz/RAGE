@@ -234,6 +234,9 @@ static int rage_fill_super(struct super_block *sb, struct fs_context *fc)
 				       * this sleep — closes the ~1ms blind window
 				       * between the awake print and txn_commit */
 			pr_info("ragefs: fill txn commit starting\n");
+			msleep(1000); /* BISECTION8: grabber posts "starting" during
+				       * this sleep — if the freeze is AFTER it, the
+				       * freeze is provably inside rage_txn_commit */
 			rage_txn_commit(&tx);
 			pr_info("ragefs: fill bookkeeping committed\n");
 			msleep(1000); /* BISECTION3: stage for grabber */
