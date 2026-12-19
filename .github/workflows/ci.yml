@@ -170,7 +170,11 @@ jobs:
                 EX=$(cat /sys/class/bdi/*/dirty_writeback_centisecs 2>/dev/null | tr "\n" ",")
                 EX="$EX $(grep -a nr_dirty /proc/meminfo) $(grep -a nr_writeback /proc/vmstat) T=$(printf "%(%s)T" -1)"
                 C="$D$NL$RB$NL$TR$NL$EX"
-                if { [ -n "$D" ] || [ -n "$RB" ] || [ -n "$TR" ]; } && { [ "$C" != "$LAST" ] || [ $((i % 5)) -eq 0 ]; }; then
+                # gate: only post while the mount PROCESS exists — during a
+                # healthy mount that's a handful of posts (fill takes ms), on
+                # a stuck mount it keeps flowing. no heartbeat spam on green
+                # runs (the freeze hunt needed it; the freeze is solved).
+                if [ -n "$MP" ] && { [ "$C" != "$LAST" ] || [ $((i % 5)) -eq 0 ]; }; then
                   LAST="$C"
                   jq -n --arg t "ci stack dump grab$i: run $RUNID" --arg b "$C" "{title:\$t, body:\$b}" | curl --max-time 3 -sS -X POST -H "Authorization: token $GHT" -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" --data-binary @- "https://api.github.com/repos/iluxz/RAGE/issues" >/dev/null 2>&1
                 fi
