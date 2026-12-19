@@ -107,6 +107,10 @@ jobs:
           for f in /sys/class/bdi/*/dirty_expire_centisecs; do
             echo 999999999 | sudo tee "$f" >/dev/null || true
           done
+          # read the values back into kmsg so the grabber's last pre-freeze
+          # post proves whether the disable actually applied (cancelled runs
+          # lose t1c's log — this is the only surviving evidence)
+          echo "ragefs: bdi wb now: $(grep -h . /sys/class/bdi/*/dirty_writeback_centisecs | sort -u | tr '\n' ',') expire: $(grep -h . /sys/class/bdi/*/dirty_expire_centisecs | sort -u | tr '\n' ',')" | sudo tee /dev/kmsg >/dev/null
           echo "::notice::t1c OK"
       # IMPORTANT CI LESSON: a CANCELLED job (timeout-minutes hit) loses ALL of
       # its logs — verified via the API, cancelled jobs 404 on /jobs/:id/logs.
@@ -178,7 +182,9 @@ jobs:
                   D="STACK pid $MP wchan $WK$NL$SK"
                 fi
                 RB=$(dmesg | grep -a "ragefs:" | tail -n 15 | tr -cd "\11\12\15\40-\176")
-                C="$D$NL$RB$NL$TR"
+                EX=$(cat /sys/class/bdi/*/dirty_writeback_centisecs 2>/dev/null | tr "\n" ",")
+                EX="$EX $(grep -a nr_dirty /proc/meminfo)"
+                C="$D$NL$RB$NL$TR$NL$EX"
                 if { [ -n "$D" ] || [ -n "$RB" ] || [ -n "$TR" ]; } && { [ "$C" != "$LAST" ] || [ $((i % 50)) -eq 0 ]; }; then
                   LAST="$C"
                   jq -n --arg t "ci stack dump grab$i: run $RUNID" --arg b "$C" "{title:\$t, body:\$b}" | curl --max-time 3 -sS -X POST -H "Authorization: token $GHT" -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" --data-binary @- "https://api.github.com/repos/iluxz/RAGE/issues" >/dev/null 2>&1

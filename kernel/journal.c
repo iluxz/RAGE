@@ -192,9 +192,13 @@ int rage_txn_begin(struct rage_txn *tx, struct rage_sb_info *sbi)
 	tx->jh.txid = cpu_to_le64(le64_to_cpu(tx->jh.txid) + 1);
 	tx->txid = le64_to_cpu(tx->jh.txid);
 
-	/* mark fs dirty — durable before any record applies (synced in commit) */
+	/* mark fs dirty — durable before any record applies (synced in commit)
+	 * BISECTION6: the direct dirty write is CUT — it was the only
+	 * async-triggering op before the freeze-during-sleep (jh_read and the
+	 * &tx overlay write are synchronous and completed). if the freeze
+	 * disappears, mark_buffer_dirty of the superblock is the trigger. */
 	sbi->raw.state = cpu_to_le32(RAGE_STATE_DIRTY);
-	rage_write_super_blk(NULL, sbi);
+	/* rage_write_super_blk(NULL, sbi); — BISECTION6 cut */
 	return 0;
 }
 
